@@ -1,10 +1,31 @@
 # Claude Agent SDK Ecosystem Research
 
-**Last updated**: 2026-11-23
-**Previous scan**: 2026-11-16
-**Current SDK version in Buildd**: `^0.3.330` (apps/runner, bun.lock resolves 0.3.330 = npm latest; no lag). Not declared in packages/core.
+**Last updated**: 2026-11-30
+**Previous scan**: 2026-11-23
+**Current SDK version in Buildd**: `^0.3.332` (apps/runner, bun.lock resolves 0.3.332 = npm latest; no lag). Not declared in packages/core.
 
 > **Note**: For SDK feature details and integration status, see [sdk-reference/](sdk-reference/).
+
+---
+
+## Nov 30 scan (Nov 24 – Nov 30)
+
+TypeScript SDK 0.3.331–0.3.332 (npm latest 0.3.332, Nov 24). Source: SDK CHANGELOG + npm publish times. Community repos not re-scanned (quiet week). Buildd is already on 0.3.332.
+
+| Version | Change |
+|---------|--------|
+| 0.3.332 | **Type break**: `Query.setPermissionMode()` resolves `{ mode }` or `undefined` (was `void`); `tool_result_meta[].rewritten_by_plugin`; new `PreSkillShellCommand` hook event; auto-mode mid-turn user message fix |
+| 0.3.331 | `rewindFiles()` refuses under managed `fileCheckpointingEnabled: false`; `task_notification.output_file` now set for foreground subagents; `sideload_flags_disabled` startup_failure_reason; `processing_at` in `getCcrEvent()` |
+
+### Verified against code
+- No `setPermissionMode` use in apps/runner/src: the type change does not affect us.
+- `rewindFiles()` is used in apps/runner/src/recovery.ts:140; it already goes through an error path, but a managed-policy refusal should surface as a clear recovery failure, not a generic one.
+
+### Recommendations
+1. Handle the `rewindFiles()` managed-policy refusal explicitly in recovery.ts. Low.
+2. Consider `PreSkillShellCommand` as a guard point for skill shell execution. Low.
+3. Map `sideload_flags_disabled` into startup-failure diagnostics. Low.
+4. Carried open items from Nov 16/23 remain open.
 
 ---
 
