@@ -604,6 +604,63 @@ describe('queue-stall cron — notification and dedupe', () => {
     expect(mockNotify).toHaveBeenCalledTimes(1);
   });
 
+  it('names the PR an unmerged_dep_pr stall is waiting on, by number and dep task id', async () => {
+    // The dependent task is not what needs a person: the upstream PR is. A page
+    // that names only the dependent sends the operator to the wrong row.
+    candidateTasks = [task({ dependsOn: ['dep-1'] })];
+    depTasks = [{ id: 'dep-1', title: 'Upstream migration', status: 'completed' }];
+    depPrWorkers = [
+      { taskId: 'dep-1', prUrl: 'https://x/pull/12', prNumber: 12, prLifecycleStatus: 'pr_open' },
+    ];
+
+    const body = await (await POST(makeRequest())).json();
+
+    expect(body.stalled[0].blockedOn).toEqual([{ depTaskId: 'dep-1', prNumber: 12 }]);
+    const payload = mockNotify.mock.calls[0][0] as any;
+    expect(payload.message).toContain('PR #12');
+    expect(payload.message).toContain('dep-1');
+    expect(payload.message).not.toContain('Upstream migration');
+  });
+
+  it('pages an unmerged_dep_pr stall weekly, not daily', async () => {
+    // A PR waiting on a person does not change hour to hour. Re-paging the
+    // dependent every 24h for weeks is noise that trains the operator to ignore
+    // the alert; the upstream PR is the thing to act on, and it was named once.
+    candidateTasks = [
+      task({
+        dependsOn: ['dep-1'],
+        context: { queueStallNotifiedAt: hoursAgo(48).toISOString(), queueStallGate: 'unmerged_dep_pr' },
+      }),
+    ];
+    depTasks = [{ id: 'dep-1', title: 'Upstream migration', status: 'completed' }];
+    depPrWorkers = [
+      { taskId: 'dep-1', prUrl: 'https://x/pull/12', prNumber: 12, prLifecycleStatus: 'pr_open' },
+    ];
+
+    const body = await (await POST(makeRequest())).json();
+
+    expect(body.notified).toBe(0);
+    expect(body.deduped).toBe(1);
+    expect(mockNotify).not.toHaveBeenCalled();
+  });
+
+  it('re-pages an unmerged_dep_pr stall after a week', async () => {
+    candidateTasks = [
+      task({
+        dependsOn: ['dep-1'],
+        context: { queueStallNotifiedAt: hoursAgo(8 * 24).toISOString(), queueStallGate: 'unmerged_dep_pr' },
+      }),
+    ];
+    depTasks = [{ id: 'dep-1', title: 'Upstream migration', status: 'completed' }];
+    depPrWorkers = [
+      { taskId: 'dep-1', prUrl: 'https://x/pull/12', prNumber: 12, prLifecycleStatus: 'pr_open' },
+    ];
+
+    const body = await (await POST(makeRequest())).json();
+
+    expect(body.notified).toBe(1);
+  });
+
   it('preserves existing context keys when stamping', async () => {
     candidateTasks = [task({ dependsOn: ['dep-1'], context: { manualStartAt: 'earlier' } })];
     depTasks = [{ id: 'dep-1', title: 'Upstream migration', status: 'failed' }];

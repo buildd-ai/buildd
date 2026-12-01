@@ -110,6 +110,18 @@ const STALL_THRESHOLD_HOURS = 4;
  */
 const RENOTIFY_HOURS = 24;
 
+/**
+ * Re-alert cadence for `unmerged_dep_pr`. A dependency PR waiting on a person
+ * does not change hour to hour, and the page already names that PR, so a daily
+ * re-page of the dependent is noise. Weekly keeps a forgotten PR from going
+ * silent for good. A PR that merges or closes clears the gate on its own.
+ */
+const DEP_PR_RENOTIFY_HOURS = 7 * 24;
+
+function renotifyHoursFor(gate: unknown): number {
+  return gate === 'unmerged_dep_pr' ? DEP_PR_RENOTIFY_HOURS : RENOTIFY_HOURS;
+}
+
 /** Widest scan; oldest-first so the worst offenders are never crowded out. */
 const MAX_CANDIDATES = 200;
 
@@ -185,9 +197,16 @@ interface DepIndex {
 type BackendStrandProbe = ReturnType<typeof createBackendStrandProbe>;
 type PacingProbe = ReturnType<typeof createPacingProbe>;
 
+/** The upstream PR a dependent waits on: ids only, so it is safe to page. */
+interface BlockingPr {
+  depTaskId: string;
+  prNumber: number | null;
+}
+
 interface GateVerdict {
   gate: StallGate;
   detail: string;
+  blockedOn?: BlockingPr[];
 }
 
 /**
@@ -238,6 +257,7 @@ async function resolveStallGate(
     const missing: string[] = [];
     const failed: string[] = [];
     const unmerged: string[] = [];
+    const blockedOn: BlockingPr[] = [];
     let inFlight = 0;
 
     for (const depId of dependsOn) {
@@ -260,7 +280,10 @@ async function resolveStallGate(
       }
       if (dep.status === 'completed') {
         const pr = deps.openPrByTaskId.get(depId);
-        if (pr) unmerged.push(pr.prNumber ? `${dep.title} (PR #${pr.prNumber})` : dep.title);
+        if (pr) {
+          unmerged.push(pr.prNumber ? `${dep.title} (PR #${pr.prNumber})` : dep.title);
+          blockedOn.push({ depTaskId: depId, prNumber: pr.prNumber });
+        }
       }
     }
 
@@ -280,6 +303,7 @@ async function resolveStallGate(
       return {
         gate: 'unmerged_dep_pr',
         detail: `dependency PR(s) not merged: ${unmerged.join(', ')}`,
+        blockedOn,
       };
     }
     // Upstream still working — this task is queued behind it, not stalled.
@@ -458,7 +482,6 @@ async function runCronJob(req: NextRequest, report: CronReport): Promise<NextRes
 
   const now = new Date();
   const threshold = new Date(now.getTime() - STALL_THRESHOLD_HOURS * 3_600_000);
-  const renotifyMs = RENOTIFY_HOURS * 3_600_000;
 
   const candidateRows = await db.query.tasks.findMany({
     where: sqlWhere(and(eq(tasks.status, 'pending'), lt(tasks.createdAt, threshold))),
@@ -524,9 +547,13 @@ async function runCronJob(req: NextRequest, report: CronReport): Promise<NextRes
   const eligible: Candidate[] = [];
   for (const task of candidates) {
     if (progressed.has(task.id)) continue;
-    const notifiedAtStr = (task.context ?? {}).queueStallNotifiedAt as string | undefined;
+    const ctx = task.context ?? {};
+    const notifiedAtStr = ctx.queueStallNotifiedAt as string | undefined;
     if (notifiedAtStr) {
       const notifiedAt = new Date(notifiedAtStr);
+      // Window chosen by the gate stamped last time. If the gate changed since,
+      // the next page after that window picks it up.
+      const renotifyMs = renotifyHoursFor(ctx.queueStallGate) * 3_600_000;
       if (!isNaN(notifiedAt.getTime()) && now.getTime() - notifiedAt.getTime() < renotifyMs) {
         deduped++;
         continue;
@@ -584,6 +611,7 @@ async function runCronJob(req: NextRequest, report: CronReport): Promise<NextRes
     ageHours: number;
     gate: StallGate;
     detail: string;
+    blockedOn?: BlockingPr[];
     url: string;
   }
 
@@ -622,6 +650,7 @@ async function runCronJob(req: NextRequest, report: CronReport): Promise<NextRes
       ageHours: Math.round((now.getTime() - new Date(task.createdAt).getTime()) / 3_600_000),
       gate: verdict.gate,
       detail: verdict.detail,
+      ...(verdict.blockedOn ? { blockedOn: verdict.blockedOn } : {}),
       url: `${APP_BASE_URL}/app/tasks/${task.id}`,
     });
   }
@@ -631,10 +660,15 @@ async function runCronJob(req: NextRequest, report: CronReport): Promise<NextRes
   if (stalled.length > 0) {
     const lines = stalled
       .slice(0, DIGEST_LINES)
-      .map(
-        s =>
-          `• task ${s.taskId} (workspace ${s.workspaceId}) pending ${s.ageHours}h — ${s.gate}`,
-      );
+      .map(s => {
+        const line = `• task ${s.taskId} (workspace ${s.workspaceId}) pending ${s.ageHours}h — ${s.gate}`;
+        // Name what a person has to act on: the upstream PR, not the dependent.
+        if (!s.blockedOn?.length) return line;
+        const waits = s.blockedOn
+          .map(b => (b.prNumber ? `PR #${b.prNumber} (task ${b.depTaskId})` : `task ${b.depTaskId}`))
+          .join(', ');
+        return `${line}, waiting on ${waits}`;
+      });
     if (stalled.length > DIGEST_LINES) {
       lines.push(`• +${stalled.length - DIGEST_LINES} more (see /api/cron/queue-stall response)`);
     }
