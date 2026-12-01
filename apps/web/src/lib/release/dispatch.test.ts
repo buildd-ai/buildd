@@ -188,6 +188,29 @@ describe('dispatchWorkflowRelease', () => {
 });
 
 describe('releasePreflight', () => {
+  it('names commits on ref that the open candidate was cut without', async () => {
+    mockGithubApi.mockReset();
+    mockGithubApi.mockImplementation(async (_id: number, path: string) => {
+      if (path.includes('/compare/main...dev')) {
+        return { ahead_by: 1, commits: [{ sha: 'abc1234def', commit: { message: 'feat: x' } }], base_commit: { sha: 'base' } };
+      }
+      if (path.includes('/compare/release%2Fv1.0.1...dev')) {
+        return { ahead_by: 1, commits: [{ sha: 'fff9999aaa', commit: { message: 'fix: late (#6234)\n\nbody' } }] };
+      }
+      if (path.includes('check-runs')) return { check_runs: [] };
+      if (path.includes('head=')) return [];
+      if (path.includes('/pulls?')) return [{ number: 7, html_url: 'u', title: 't', head: { ref: 'release/v1.0.1' } }];
+      throw new Error(`unexpected path: ${path}`);
+    });
+    const result = await releasePreflight(1, 'o', 'r', { ref: 'dev', prodBranch: 'main' });
+    expect(result.openReleasePr?.number).toBe(7);
+    expect(result.notInCandidate).toEqual({
+      branch: 'release/v1.0.1',
+      count: 1,
+      commits: [{ sha: 'fff9999', message: 'fix: late (#6234)' }],
+    });
+  });
+
   it('surfaces the post-merge integration result separately from ciState', async () => {
     mockGithubApi.mockReset();
     mockGithubApi.mockImplementation(async (_id: number, path: string) => {
