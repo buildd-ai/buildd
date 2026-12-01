@@ -112,11 +112,32 @@ export async function gitRepoRoot(path: string): Promise<string | null> {
   return out ? out.replace(/[\\/]\.git[\\/]?$/, '') : null;
 }
 
-/** `C:\code\app` -> `/mnt/c/code/app` when this process runs on Linux (a runner in WSL). */
-export function localPathFor(path: string, platform: string = process.platform): string {
+/**
+ * `C:\code\app` -> `/mnt/c/code/app` when this process runs on Linux (a runner in WSL);
+ * `\\wsl.localhost\<distro>\home\me\app` -> `/home/me/app` when running in that distro.
+ */
+export function localPathFor(path: string, platform: string = process.platform, distro: string | undefined = process.env.WSL_DISTRO_NAME): string {
+  const w = path.match(/^[\\/]{2}wsl(?:\.localhost|\$)[\\/]([^\\/]+)(?:[\\/](.*))?$/i);
+  if (w) {
+    if (platform === 'win32' || !distro || w[1].toLowerCase() !== distro.toLowerCase()) return path;
+    return `/${(w[2] ?? '').replace(/\\/g, '/')}`;
+  }
   const m = path.match(/^([A-Za-z]):[\\/](.*)$/);
   if (!m || platform === 'win32') return path;
   return `/mnt/${m[1].toLowerCase()}/${m[2].replace(/\\/g, '/')}`;
+}
+
+/**
+ * Names a folder path implies without reading it, for a runner that cannot see
+ * the folder: the folder itself, and for a T3 worktree
+ * (`…/.t3/worktrees/<repo>/<branch-dir>`) the repo, which is the project.
+ */
+export function pathNames(cwd: string): string[] {
+  const parts = cwd.split(/[\\/]+/).filter(Boolean);
+  const names = [parts[parts.length - 1] ?? ''];
+  const i = parts.findIndex((p, k) => p.toLowerCase() === 'worktrees' && parts[k - 1]?.toLowerCase() === '.t3');
+  if (i >= 0 && parts[i + 1]) names.push(parts[i + 1]);
+  return names.filter(Boolean);
 }
 
 /** `git@github.com:acme/app.git`, `https://github.com/acme/app` -> ['app', 'acme/app']. */
@@ -138,8 +159,7 @@ export async function githubRepo(cwd: string): Promise<string | null> {
 }
 
 export async function projectNames(cwd: string): Promise<string[]> {
-  const folder = cwd.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? '';
   const remote = await git(localPathFor(cwd), ['remote', 'get-url', 'origin']);
-  const names = [folder, ...(remote ? repoNamesFromRemote(remote) : [])].filter(Boolean).map(n => n.toLowerCase());
+  const names = [...pathNames(cwd), ...(remote ? repoNamesFromRemote(remote) : [])].filter(Boolean).map(n => n.toLowerCase());
   return [...new Set(names)];
 }
