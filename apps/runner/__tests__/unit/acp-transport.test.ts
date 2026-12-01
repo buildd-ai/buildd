@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { RpcError } from '../../src/acp/bridge';
 import { notification, rpcLineHandler, rpcPeer } from '../../src/acp/rpc';
-import { githubRepoFromRemote, localPathFor, repoNamesFromRemote, socketRunnerPort } from '../../src/acp/runner-port';
+import { githubRepoFromRemote, localPathFor, pathNames, repoNamesFromRemote, socketRunnerPort } from '../../src/acp/runner-port';
 import { fileSessionLinks } from '../../src/acp/links';
 import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
@@ -200,5 +200,20 @@ describe('socketRunnerPort', () => {
     port.subscribe(() => {});
     await Promise.resolve();
     expect(f.streams()).toBe(2);
+  });
+});
+
+describe('remote and WSL paths', () => {
+  test('localPathFor maps \\\\wsl.localhost and //wsl.localhost paths in the same distro only', () => {
+    expect(localPathFor('\\\\wsl.localhost\\Ubuntu\\home\\me\\gameday-tv', 'linux', 'Ubuntu')).toBe('/home/me/gameday-tv');
+    expect(localPathFor('//wsl.localhost/Ubuntu/home/me/gameday-tv', 'linux', 'ubuntu')).toBe('/home/me/gameday-tv');
+    expect(localPathFor('//wsl.localhost/Debian/home/me/x', 'linux', 'Ubuntu')).toBe('//wsl.localhost/Debian/home/me/x');
+    expect(localPathFor('//wsl.localhost/Ubuntu/home/me/x', 'linux', undefined)).toBe('//wsl.localhost/Ubuntu/home/me/x');
+    expect(localPathFor('\\\\wsl.localhost\\Ubuntu\\home\\me', 'win32', 'Ubuntu')).toBe('\\\\wsl.localhost\\Ubuntu\\home\\me');
+  });
+  test('pathNames takes the repo from a T3 worktree path, and just the folder otherwise', () => {
+    expect(pathNames('C:\\Users\\Administrator\\.t3\\worktrees\\gameday-tv\\t3-168cc387-10cdb9980c91ba7b')).toEqual(['t3-168cc387-10cdb9980c91ba7b', 'gameday-tv']);
+    expect(pathNames('C:\\Users\\A\\.t3\\worktrees\\gameday-tv\\feat-radio-exact-place-9f29e1309502ee54\\')).toEqual(['feat-radio-exact-place-9f29e1309502ee54', 'gameday-tv']);
+    expect(pathNames('C:\\code\\reddit-only-ios')).toEqual(['reddit-only-ios']);
   });
 });

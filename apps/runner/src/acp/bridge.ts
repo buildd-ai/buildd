@@ -510,7 +510,7 @@ export class AcpBridge {
     }
     const matches = workspaces.filter(ws =>
       names.includes(ws.name?.toLowerCase()) || (!!ws.repo && (names.includes(ws.repo.toLowerCase()) || names.includes(ws.repo.toLowerCase().split('/').pop()!))));
-    if (matches.length === 0) return end(await this.noMatchText(session.cwd));
+    if (matches.length === 0) return end(await this.noMatchText(session.cwd, !!session.remote));
     let ws = matches[0];
     if (matches.length > 1) {
       const pick = this.canElicit ? await this.chooseWorkspace(sessionId, matches) : null;
@@ -594,8 +594,17 @@ export class AcpBridge {
    * here from what the runner already knows; nothing asks the server whether
    * some other team has a workspace for the repo.
    */
-  private async noMatchText(cwd: string): Promise<string> {
+  private async noMatchText(cwd: string, remote = false): Promise<string> {
     const repo = await this.deps.githubRepoOf?.(cwd).catch(() => null) ?? null;
+    if (!repo && remote) {
+      // The folder lives on the client's machine; git here reads nothing, so
+      // "no GitHub remote" would be a guess. Most likely the workspace exists
+      // but is not picked for this runner.
+      const info = await this.deps.runner.runnerInfo?.().catch(() => null) ?? null;
+      const server = (info?.server || DEFAULT_SERVER).replace(/\/+$/, '');
+      return `This runner cannot see the folder ${cwd} (it is on your machine, not on this runner), so it cannot tell which buildd workspace it is. `
+        + `If the project has a workspace in buildd, pick it for this runner: ${server}/app/settings/connections`;
+    }
     if (!repo) {
       return 'buildd works on GitHub repos, and this folder has no GitHub remote (origin), so buildd has no workspace for it. '
         + "T3's own Claude or Codex threads work in this folder without buildd.";

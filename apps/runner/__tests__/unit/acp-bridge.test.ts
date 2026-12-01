@@ -613,6 +613,17 @@ Only targeting dev.`;
     expect(text).not.toContain('connect-repo');
   });
 
+  test('a remote folder the runner cannot read does not claim there is no GitHub remote', async () => {
+    const { bridge, runner, updates } = setup([], { cwdExists: () => false, githubRepoOf: async () => null });
+    const { sessionId }: any = await bridge.handle('session/new', { cwd: 'C:\\code\\zzz', mcpServers: [] });
+    await bridge.handle('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'Do it' }] });
+    expect(runner.created).toEqual([]);
+    const text = texts(updates);
+    expect(text).not.toMatch(/no GitHub remote/);
+    expect(text).toMatch(/cannot see the folder/);
+    expect(text).toContain('https://buildd.example/app/settings/connections');
+  });
+
   test('several matching workspaces: the client is asked which, and a client without forms is told to choose', async () => {
     const runner = new FakeRunner();
     runner.workspaces = [{ id: 'ws-a', name: 'app', repo: 'acme/app' }, { id: 'ws-b', name: 'app', repo: 'acme/app' }];
