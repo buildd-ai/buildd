@@ -2,8 +2,8 @@ import { hasTokenRouteAdminAccess } from '@/lib/token-route-policy';
 import { NextRequest, NextResponse } from 'next/server';
 import { normalizeDerivedFiles } from '@buildd/shared';
 import { db } from '@buildd/core/db';
-import { workspaces, githubRepos, type WorkspaceWebhookConfig } from '@buildd/core/db/schema';
-import { eq, sql } from 'drizzle-orm';
+import { workspaces, type WorkspaceWebhookConfig } from '@buildd/core/db/schema';
+import { eq } from 'drizzle-orm';
 import { getCurrentUser } from '@/lib/auth-helpers';
 import { authenticateApiKey } from '@/lib/api-auth';
 import { verifyWorkspaceAccess } from '@/lib/team-access';
@@ -11,11 +11,11 @@ import { roleHas } from '@/lib/permissions';
 import {
   enqueueFullIngestJob, isKnowledgeIngestEnabled, logIngestSkip, purgeWorkspaceRepoKnowledge,
 } from '@/lib/knowledge-ingest';
-import { normalizeRepoFullName, normalizedRepoSql } from '@/lib/repo-scope';
+import { normalizeRepoFullName } from '@/lib/repo-scope';
 import { mergePolicySchema } from '@/lib/merge-policy';
 import { applyReviewByRiskWrite } from '@/lib/review-by-risk-config';
 import { findRemovedPathFieldInGitConfig, isWarmHandoverOptOut, isRunnerSize, isWorkspaceExecutor, removedPolicyPathFieldError } from '@buildd/shared';
-import { getInstallationOwnerTeamIds } from '@/lib/github-installation-access';
+import { findLinkableGithubRepo } from '@/lib/workspace-repo-link';
 import { toPublicWorkspace } from '@/lib/workspace-public';
 import { AGENT_GITHUB_CREDENTIALS_OPT_OUT } from '@buildd/core/agent-github-credentials';
 import { validateEarlyReleaseConfig } from '@/lib/early-release-mode';
@@ -271,26 +271,11 @@ export async function PATCH(
       // user-declared intent (a repo the App is not installed on, a non-GitHub
       // host), and destroying that would be worse than storing it unnormalized.
       updates.repo = normalizeRepoFullName(repoValue) ?? repoValue;
-      // Auto-link GitHub repo: resolve owner/name and look it up in githubRepos.
-      const fullName = normalizeRepoFullName(repoValue);
-      if (fullName) {
-        const candidates = await db.query.githubRepos.findMany({
-          // Normalized equality, not `ilike`: repo names may contain `_`,
-          // which LIKE treats as a single-character wildcard, so `owner/my_app`
-          // would also match `owner/myXapp`.
-          where: sqlWhere(sql`${normalizedRepoSql(githubRepos.fullName)} = ${fullName.toLowerCase()}`),
-        });
-        // Link only through an installation that belongs to the workspace's
-        // team (see lib/github-installation-access.ts). Otherwise the declared
-        // repo is kept but left unlinked.
-        for (const ghRepo of candidates) {
-          const ownerTeamIds = await getInstallationOwnerTeamIds(ghRepo.installationId);
-          if (workspaceTeamId && ownerTeamIds.includes(workspaceTeamId)) {
-            updates.githubRepoId = ghRepo.id;
-            updates.githubInstallationId = ghRepo.installationId;
-            break;
-          }
-        }
+      // Auto-link GitHub repo (shared with create: lib/workspace-repo-link.ts).
+      const linked = await findLinkableGithubRepo(repoValue, workspaceTeamId);
+      if (linked) {
+        updates.githubRepoId = linked.id;
+        updates.githubInstallationId = linked.installationId;
       }
     }
     // Accept both "localPath" and "defaultBranch" (localPath column stores the default branch)

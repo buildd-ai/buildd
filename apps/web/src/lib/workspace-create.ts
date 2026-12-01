@@ -13,6 +13,7 @@ import { getInstallationOwnerTeamIds } from '@/lib/github-installation-access';
 import { normalizeRepoFullName } from '@/lib/repo-scope';
 import { emit } from '@/lib/core-emit';
 import { invalidateAppChrome } from '@/lib/app-chrome';
+import { findLinkableGithubRepo } from '@/lib/workspace-repo-link';
 
 export interface GithubRepoInput {
   id?: string | number;
@@ -44,7 +45,12 @@ export interface CreateWorkspaceInput {
 }
 
 export type CreateWorkspaceResult =
-  | { ok: true; workspace: typeof workspaces.$inferSelect }
+  | {
+      ok: true;
+      workspace: typeof workspaces.$inferSelect;
+      /** 'linked': the repo is tied to the team's GitHub installation; 'pending': a repo was declared but the team has no installation on it (install the App, then update with the same repoUrl); 'none': no repo declared. */
+      repoLink: 'linked' | 'pending' | 'none';
+    }
   | { ok: false; status: 403 | 409; error: string };
 
 export async function createWorkspace(input: CreateWorkspaceInput): Promise<CreateWorkspaceResult> {
@@ -97,6 +103,17 @@ export async function createWorkspace(input: CreateWorkspaceInput): Promise<Crea
     githubRepoDbId = upserted.id;
   }
 
+  // A declared repo with no explicit GitHub selection links the way an update
+  // does, so a workspace made with a repoUrl can open PR reviews at once.
+  let linkedInstallationId: string | null = githubInstallationId || null;
+  if (!githubRepoDbId && repoUrl) {
+    const linked = await findLinkableGithubRepo(repoUrl, teamId);
+    if (linked) {
+      githubRepoDbId = linked.id;
+      linkedInstallationId = linked.installationId;
+    }
+  }
+
   // Merge gitConfig: support both top-level defaultBranch (legacy) and gitConfig.defaultBranch (new)
   const mergedGitConfig: Record<string, unknown> = {
     ...(input.gitConfig && typeof input.gitConfig === 'object' ? input.gitConfig : {}),
@@ -114,7 +131,7 @@ export async function createWorkspace(input: CreateWorkspaceInput): Promise<Crea
       repo: repoUrl ? (normalizeRepoFullName(repoUrl) ?? repoUrl) : null,
       localPath: input.defaultBranch || null,
       githubRepoId: githubRepoDbId,
-      githubInstallationId: githubInstallationId || null,
+      githubInstallationId: linkedInstallationId,
       accessMode: (input.accessMode || 'open') as typeof workspaces.$inferInsert.accessMode,
       knowledgeIngest: input.knowledgeIngest,
       knowledgeCodeIngest: input.knowledgeCodeIngest === true,
@@ -140,5 +157,9 @@ export async function createWorkspace(input: CreateWorkspaceInput): Promise<Crea
 
   // The acting user's shell shows this at once (lib/app-chrome.ts).
   if (input.userId) invalidateAppChrome(input.userId);
-  return { ok: true, workspace };
+  return {
+    ok: true,
+    workspace,
+    repoLink: githubRepoDbId ? 'linked' : repoUrl ? 'pending' : 'none',
+  };
 }
