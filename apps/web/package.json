@@ -1,6 +1,6 @@
 {
   "name": "@buildd/web",
-  "version": "0.413.1",
+  "version": "0.413.2",
   "private": true,
   "scripts": {
     "dev": "bun --bun next dev",
@@ -47,7 +47,7 @@
     "croner": "^11.0.0",
     "drizzle-orm": "1.0.0-rc.6",
     "jose": "^6.2.0",
-    "mermaid": "12.3.0",
+    "mermaid": "12.4.0",
     "next": "^16.3.6",
     "next-auth": "^5.0.0-beta.30",
     "pusher": "^5.2.0",
