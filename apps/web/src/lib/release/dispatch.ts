@@ -182,6 +182,9 @@ export interface ReleasePreflight {
   failingChecks: string[];
   // An already-open release PR (ref → prodBranch), if any.
   openReleasePr?: { number: number; url: string; title: string };
+  // Set when the open PR is a frozen candidate (release/vX.Y.Z): commits already
+  // on `ref` that the candidate was cut without. Release again to ship them.
+  notInCandidate?: { branch: string; count: number; commits: Array<{ sha: string; message: string }> };
   // Advisory post-merge API integration result on the ref head. Never folded
   // into ciState; informs the human deciding whether to merge the release.
   postMergeIntegration?: PostMergeIntegrationSummary;
@@ -260,7 +263,33 @@ export async function releasePreflight(
       const cand = Array.isArray(open)
         ? open.find((p: { head?: { ref?: string } }) => /^release\/v\d/.test(p.head?.ref ?? ''))
         : undefined;
-      if (cand) out.openReleasePr = { number: cand.number, url: cand.html_url, title: cand.title };
+      if (cand) {
+        out.openReleasePr = { number: cand.number, url: cand.html_url, title: cand.title };
+        // A candidate is cut from one dev commit, so work merged to `ref`
+        // afterwards (or before the commit it chose) is not in it.
+        try {
+          const branch = cand.head.ref as string;
+          const left = await githubApi(
+            installationId,
+            `/repos/${owner}/${name}/compare/${encodeURIComponent(branch)}...${encodeURIComponent(ref)}`,
+          );
+          const n = left?.ahead_by ?? 0;
+          if (n > 0) {
+            out.notInCandidate = {
+              branch,
+              count: n,
+              commits: (left?.commits ?? [])
+                .slice(-30)
+                .map((c: { sha: string; commit: { message: string } }) => ({
+                  sha: c.sha.slice(0, 7),
+                  message: (c.commit?.message ?? '').split('\n')[0],
+                })),
+            };
+          }
+        } catch {
+          // advisory only
+        }
+      }
     }
   } catch {
     // ignore — open-PR detection is advisory.

@@ -267,7 +267,7 @@ export async function POST(req: NextRequest) {
     if (!created.ok) {
       return NextResponse.json({ error: created.error }, { status: created.status });
     }
-    return NextResponse.json(toPublicWorkspace(created.workspace));
+    return NextResponse.json({ ...toPublicWorkspace(created.workspace), repoLink: created.repoLink });
   } catch (error) {
     console.error('Create workspace error:', error);
     return NextResponse.json({ error: 'Failed to create workspace' }, { status: 500 });

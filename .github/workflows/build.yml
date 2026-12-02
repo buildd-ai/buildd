@@ -833,9 +833,11 @@ jobs:
     permissions:
       contents: read
       packages: read # pull the postgres image from our GHCR mirror
+    # DATABASE_URL and NEON_LOCAL_FETCH_ENDPOINT are not fixed here: the steps
+    # that start Postgres and the shim pick free ports and export them through
+    # GITHUB_ENV (see "Start Postgres" below).
     env:
-      DATABASE_URL: postgres://demo:demo@localhost:5432/buildd_test
-      NEON_LOCAL_FETCH_ENDPOINT: http://127.0.0.1:4444/sql
+      PG_CONTAINER: ci-postgres-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
       RUN_DB_TESTS_DOUBLE_RUN: "1"
     steps:
       - uses: actions/checkout@v7
@@ -855,6 +857,20 @@ jobs:
       # `undefined symbol` (2026-11-12). So the container is restarted after the
       # install, and the running server's version is checked against the
       # installed package.
+      #
+      # On a self-hosted runner (vars.CI_RUNS_ON) the job talks to the HOST's
+      # Docker daemon, on the host network, and several runners share one host,
+      # so two shards can run side by side. Hence:
+      #   * a container name unique to this run, attempt and shard (a fixed
+      #     `postgres` let one shard's cleanup kill another's database, and
+      #     host tooling that matched containers by name picked it up);
+      #   * a free loopback port chosen by Docker instead of 5432;
+      #   * no Docker volume: the image declares VOLUME /var/lib/postgresql/data,
+      #     so every container got an anonymous volume (a whole data dir) that
+      #     `docker rm -f` without -v never removed. A tmpfs covers that path
+      #     and PGDATA points into the container's own layer, which survives the
+      #     restart below (a tmpfs would not) and goes away with the container.
+      #     The always() step at the end of the job removes it.
       - name: Start Postgres (pgvector)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -868,34 +884,39 @@ jobs:
             ghcr.io/buildd-ai/ci-mirror/postgres:17 \
             public.ecr.aws/docker/library/postgres:17 \
             docker.io/library/postgres:17
-          # A self-hosted runner (vars.CI_RUNS_ON) reuses one Docker daemon, so
-          # an earlier run's container may still hold the name and the port.
-          docker rm -f postgres >/dev/null 2>&1 || true
-          docker run -d --name postgres -p 5432:5432 \
+          PG="$PG_CONTAINER"
+          docker rm -f -v "$PG" >/dev/null 2>&1 || true
+          docker run -d --name "$PG" -p 127.0.0.1::5432 \
+            --tmpfs /var/lib/postgresql/data -e PGDATA=/var/lib/postgresql/pgdata \
             -e POSTGRES_USER=demo -e POSTGRES_PASSWORD=demo -e POSTGRES_DB=buildd_test \
             "$IMAGE"
-          docker exec postgres bash -c 'apt-get update -qq && apt-get install -y -qq postgresql-17-pgvector >/dev/null'
+          docker exec "$PG" bash -c 'apt-get update -qq && apt-get install -y -qq postgresql-17-pgvector >/dev/null'
           # Wait for the first start (initdb) to finish before restarting, so
           # the restart never interrupts database initialisation. Over TCP: the
           # entrypoint's temporary init server listens on the socket only.
           for i in $(seq 1 60); do
-            docker exec postgres pg_isready -h 127.0.0.1 -U demo -d buildd_test && break
+            docker exec "$PG" pg_isready -h 127.0.0.1 -U demo -d buildd_test && break
             sleep 2
           done
-          docker restart postgres
+          docker restart "$PG"
           for i in $(seq 1 60); do
-            docker exec postgres pg_isready -U demo -d buildd_test && break
+            docker exec "$PG" pg_isready -U demo -d buildd_test && break
             sleep 2
           done
-          docker exec postgres pg_isready -U demo -d buildd_test || { echo "::error::Postgres did not become ready"; exit 1; }
-          RUNNING=$(docker exec postgres psql -U demo -d buildd_test -tAc 'SHOW server_version' | awk '{print $1}')
-          INSTALLED=$(docker exec postgres postgres --version | awk '{print $3}')
+          docker exec "$PG" pg_isready -U demo -d buildd_test || { echo "::error::Postgres did not become ready"; exit 1; }
+          # Read the port only now: a restart re-picks an ephemeral published port.
+          PG_PORT=$(docker port "$PG" 5432/tcp | head -1 | awk -F: '{print $NF}')
+          [ -n "$PG_PORT" ] || { echo "::error::Postgres container has no published port"; exit 1; }
+          echo "DATABASE_URL=postgres://demo:demo@127.0.0.1:$PG_PORT/buildd_test" >> "$GITHUB_ENV"
+          echo "Postgres container $PG on 127.0.0.1:$PG_PORT"
+          RUNNING=$(docker exec "$PG" psql -U demo -d buildd_test -tAc 'SHOW server_version' | awk '{print $1}')
+          INSTALLED=$(docker exec "$PG" postgres --version | awk '{print $3}')
           echo "Postgres running $RUNNING, installed $INSTALLED"
           [ "$RUNNING" = "$INSTALLED" ] \
             || { echo "::error::Postgres server ($RUNNING) does not match its installed binaries ($INSTALLED)"; exit 1; }
-          docker exec postgres psql -U demo -d buildd_test -c 'DO $$ BEGIN PERFORM 1; END $$' \
+          docker exec "$PG" psql -U demo -d buildd_test -c 'DO $$ BEGIN PERFORM 1; END $$' \
             || { echo "::error::plpgsql does not load"; exit 1; }
-          docker exec postgres psql -U demo -d buildd_test -c 'CREATE EXTENSION IF NOT EXISTS vector' \
+          docker exec "$PG" psql -U demo -d buildd_test -c 'CREATE EXTENSION IF NOT EXISTS vector' \
             || { echo "::error::pgvector did not install"; exit 1; }
       # apps/web/tests/db/migration-baseline.test.ts replays the pre-squash
       # migration tree from this tag (LAST_RELEASE_BEFORE_SQUASH in
@@ -919,8 +940,14 @@ jobs:
       # handshake and a fresh connection per query. Migrate and the tests both
       # go through it, so they still run the app's own driver and migrator;
       # apps/web/tests/db/neon-sql-shim.test.ts pins its fidelity on real Postgres.
+      # On a free port, for the same reason Postgres gets one: shards that share
+      # a host (self-hosted runners use the host network) must not share 4444.
       - name: Start neon-sql shim
         run: |
+          NEON_SQL_SHIM_PORT=$(bun -e 'const s = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() }); console.log(s.port); s.stop(true)')
+          export NEON_SQL_SHIM_PORT
+          NEON_LOCAL_FETCH_ENDPOINT="http://127.0.0.1:$NEON_SQL_SHIM_PORT/sql"
+          echo "NEON_LOCAL_FETCH_ENDPOINT=$NEON_LOCAL_FETCH_ENDPOINT" >> "$GITHUB_ENV"
           nohup bun scripts/ci/neon-sql-shim.ts > "$RUNNER_TEMP/neon-sql-shim.log" 2>&1 &
           for i in $(seq 1 30); do
             curl -sf -o /dev/null -X POST "$NEON_LOCAL_FETCH_ENDPOINT" \
@@ -959,6 +986,10 @@ jobs:
       - name: Shim log
         if: failure()
         run: cat "$RUNNER_TEMP/neon-sql-shim.log" || true
+      # -v as well: a container's anonymous volumes outlive `docker rm` without it.
+      - name: Remove Postgres container
+        if: always()
+        run: docker rm -f -v "$PG_CONTAINER" >/dev/null 2>&1 || true
 
   # The check the suite has always reported under. Green only when the plan
   # ran and either every shard passed, or the plan decided not to run and the
