@@ -890,10 +890,6 @@ jobs:
             --tmpfs /var/lib/postgresql/data -e PGDATA=/var/lib/postgresql/pgdata \
             -e POSTGRES_USER=demo -e POSTGRES_PASSWORD=demo -e POSTGRES_DB=buildd_test \
             "$IMAGE"
-          PG_PORT=$(docker port "$PG" 5432/tcp | head -1 | awk -F: '{print $NF}')
-          [ -n "$PG_PORT" ] || { echo "::error::Postgres container has no published port"; exit 1; }
-          echo "DATABASE_URL=postgres://demo:demo@127.0.0.1:$PG_PORT/buildd_test" >> "$GITHUB_ENV"
-          echo "Postgres container $PG on 127.0.0.1:$PG_PORT"
           docker exec "$PG" bash -c 'apt-get update -qq && apt-get install -y -qq postgresql-17-pgvector >/dev/null'
           # Wait for the first start (initdb) to finish before restarting, so
           # the restart never interrupts database initialisation. Over TCP: the
@@ -908,6 +904,11 @@ jobs:
             sleep 2
           done
           docker exec "$PG" pg_isready -U demo -d buildd_test || { echo "::error::Postgres did not become ready"; exit 1; }
+          # Read the port only now: a restart re-picks an ephemeral published port.
+          PG_PORT=$(docker port "$PG" 5432/tcp | head -1 | awk -F: '{print $NF}')
+          [ -n "$PG_PORT" ] || { echo "::error::Postgres container has no published port"; exit 1; }
+          echo "DATABASE_URL=postgres://demo:demo@127.0.0.1:$PG_PORT/buildd_test" >> "$GITHUB_ENV"
+          echo "Postgres container $PG on 127.0.0.1:$PG_PORT"
           RUNNING=$(docker exec "$PG" psql -U demo -d buildd_test -tAc 'SHOW server_version' | awk '{print $1}')
           INSTALLED=$(docker exec "$PG" postgres --version | awk '{print $3}')
           echo "Postgres running $RUNNING, installed $INSTALLED"
