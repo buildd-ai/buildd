@@ -116,7 +116,7 @@ describe('workflows use the GHCR mirror', () => {
     const step = build.jobs['db-architecture-shards'].steps.find((s: any) => s.name === 'Start Postgres (pgvector)');
     const run: string = step.run;
     const install = run.indexOf('apt-get install -y -qq postgresql-17-pgvector');
-    const restart = run.indexOf('docker restart postgres');
+    const restart = run.indexOf('docker restart "$PG"');
     expect(install).toBeGreaterThanOrEqual(0);
     expect(restart).toBeGreaterThan(install);
     // Readiness is awaited over TCP before the restart, so initdb is never interrupted.
@@ -126,6 +126,33 @@ describe('workflows use the GHCR mirror', () => {
     expect(after).toContain('postgres --version');
     expect(after).toContain('PERFORM 1');
     expect(after.indexOf('CREATE EXTENSION IF NOT EXISTS vector')).toBeGreaterThan(after.indexOf('PERFORM 1'));
+  });
+
+  // Self-hosted runners share the host's Docker daemon and network, several to
+  // a host. A fixed `postgres` name and port 5432 let one shard's cleanup kill
+  // another's database, and the image's VOLUME left an anonymous volume (a
+  // whole data dir) behind for every job.
+  test('DB architecture Postgres leaves no volume and shares no name or port with another shard', () => {
+    const job = build.jobs['db-architecture-shards'];
+    expect(job.env.PG_CONTAINER).toContain('${{ github.run_id }}');
+    expect(job.env.PG_CONTAINER).toContain('${{ github.run_attempt }}');
+    expect(job.env.PG_CONTAINER).toContain('${{ matrix.shard }}');
+    expect(job.env.DATABASE_URL).toBeUndefined();
+    expect(job.env.NEON_LOCAL_FETCH_ENDPOINT).toBeUndefined();
+    const run: string = job.steps.find((s: any) => s.name === 'Start Postgres (pgvector)').run;
+    expect(run).not.toMatch(/docker (exec|restart|rm -f|run -d --name) postgres\b/);
+    expect(run).not.toContain('5432:5432');
+    expect(run).toContain('-p 127.0.0.1::5432');
+    expect(run).toContain('--tmpfs /var/lib/postgresql/data');
+    expect(run).toMatch(/-e PGDATA=\/var\/lib\/postgresql\/(?!data\b)/);
+    expect(run).toContain('DATABASE_URL=postgres://demo:demo@127.0.0.1:$PG_PORT/buildd_test');
+    const shim: string = job.steps.find((s: any) => s.name === 'Start neon-sql shim').run;
+    expect(shim).toContain('NEON_SQL_SHIM_PORT');
+    expect(shim).toContain('>> "$GITHUB_ENV"');
+    const steps = job.steps;
+    const cleanup = steps[steps.length - 1];
+    expect(cleanup.if).toBe('always()');
+    expect(cleanup.run).toContain('docker rm -f -v "$PG_CONTAINER"');
   });
 
   test('installer smoke container jobs use the GHCR image with GITHUB_TOKEN credentials', () => {

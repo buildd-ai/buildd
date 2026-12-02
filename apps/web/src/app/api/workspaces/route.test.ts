@@ -39,6 +39,9 @@ mock.module('@/lib/github-installation-access', () => ({
   getInstallationOwnerTeamIds: mockGetInstallationOwnerTeamIds,
 }));
 
+let linkable: { id: string; installationId: string } | null = null;
+mock.module('@/lib/workspace-repo-link', () => ({ findLinkableGithubRepo: async () => linkable }));
+
 const mockEmit = mock(async (_e: any) => {});
 mock.module('@/lib/core-emit', () => ({ emit: mockEmit }));
 
@@ -488,6 +491,24 @@ describe('POST /api/workspaces', () => {
     beforeEach(() => {
       mockEmit.mockClear();
       mockGetCurrentUser.mockResolvedValue({ id: 'user-1' });
+    });
+
+    it('links a declared repo the way update does and says so', async () => {
+      linkable = { id: 'gh-row', installationId: 'inst-1' };
+      const valuesMock = mock((_v: any) => ({ returning: mock(() => [{ id: 'ws-new', name: 'r' }]) }));
+      mockWorkspacesInsert.mockReturnValue({ values: valuesMock });
+      const res = await POST(createMockPostRequest({ repoUrl: 'https://github.com/user/r' }));
+      linkable = null;
+      expect(res.status).toBe(200);
+      expect(valuesMock.mock.calls[0][0]).toMatchObject({ githubRepoId: 'gh-row', githubInstallationId: 'inst-1' });
+      expect((await res.json()).repoLink).toBe('linked');
+    });
+
+    it('reports the repo link as pending when the team has no installation on it', async () => {
+      const valuesMock = mock((_v: any) => ({ returning: mock(() => [{ id: 'ws-new', name: 'r' }]) }));
+      mockWorkspacesInsert.mockReturnValue({ values: valuesMock });
+      const res = await POST(createMockPostRequest({ repoUrl: 'https://github.com/user/r' }));
+      expect((await res.json()).repoLink).toBe('pending');
     });
 
     it('defaults on: stores true and tells modules ingest is on for the repo', async () => {
