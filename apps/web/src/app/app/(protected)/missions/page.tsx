@@ -17,7 +17,7 @@ import { withPageBudget } from '@/lib/page-budget-watch';
 export const dynamic = 'force-dynamic';
 
 /** A door on the phone's stats line: quiet text, a 44px tap target. */
-const DOOR_CLASS = 'inline-flex min-h-11 items-center px-2 text-text-secondary hover:text-text-primary';
+const DOOR_CLASS = 'inline-flex min-h-11 items-center px-2 max-[359px]:px-1 text-text-secondary hover:text-text-primary';
 
 async function MissionsPage({
   searchParams,
