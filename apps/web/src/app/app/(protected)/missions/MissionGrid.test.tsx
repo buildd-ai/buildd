@@ -148,7 +148,7 @@ describe('MissionGrid portfolio', () => {
     expect(html).not.toContain('portfolio-counters');
     expect(html).toMatch(/data-testid="portfolio-open"[^>]*>12</);
     const line = html.match(/<p[^>]*data-testid="portfolio-breakdown"[^>]*>([\s\S]*?)<\/p>/)![1];
-    expect(line).toContain('1 of 4 agent slots');
+    expect(line.replace(/<[^>]+>/g, '')).toContain('1 of 4 agent slots');
   });
 
   it('the headline does not repeat the status counts the filter and the sections already show', () => {
@@ -214,12 +214,12 @@ describe('MissionGrid portfolio', () => {
     expect(tab).toMatch(/<span class="ml-1 font-mono[^"]*">\d+<\/span>/);
   });
 
-  it('at 320pt "All groups" collapses to an icon; a chosen group keeps its name', () => {
+  it('on phones "All groups" collapses to an icon; a chosen group keeps its name', () => {
     const grouped = open.map((r, i) => ({ ...r, groupId: i % 2 ? 'g1' : 'g2', groupName: i % 2 ? 'Mobile' : 'Billing' }));
     const all = renderToStaticMarkup(<MissionGrid rows={grouped} slots={{ live: 1, max: 4 }} now={NOW} />);
     const trigger = all.match(/<button[^>]*data-testid="portfolio-group"[\s\S]*?<\/button>/)![0];
     expect(trigger).toContain('data-testid="portfolio-group-icon"');
-    expect(trigger).toMatch(/<span class="[^"]*hidden min-\[360px\]:inline[^"]*">All groups<\/span>/);
+    expect(trigger).toMatch(/<span class="[^"]*hidden md:inline[^"]*">All groups<\/span>/);
     expect(trigger).toContain('aria-label="Group"');
     // A chosen group is state: never hidden (hiding it would drop the only sign a filter is on).
     const chosen = renderToStaticMarkup(<MissionGrid rows={grouped} initialGroup="g1" slots={{ live: 1, max: 4 }} now={NOW} />);
