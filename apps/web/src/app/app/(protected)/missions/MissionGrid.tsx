@@ -166,12 +166,12 @@ export function MissionGrid({
               ...groups.map(g => ({ value: g.id, label: `${g.name} (${g.count})` })),
             ]}
             size="sm"
-            // Below 360px "All groups" is a funnel glyph: the label would squeeze the
-            // tabs at 320pt. A chosen group is the filter's state, so its name stays.
+            // Below md "All groups" is a funnel glyph: the label would squeeze the
+            // status chips on phones. A chosen group is the filter's state, so its name stays.
             renderValue={opt => (
               <span className="flex min-w-0 flex-1 items-center gap-1.5">
                 {!group && <FunnelIcon />}
-                <span className={`min-w-0 truncate${group ? '' : ' hidden min-[360px]:inline'}`}>{opt?.label ?? 'All groups'}</span>
+                <span className={`min-w-0 truncate${group ? '' : ' hidden md:inline'}`}>{opt?.label ?? 'All groups'}</span>
               </span>
             )}
             className="w-auto max-w-[40%] shrink-0 md:max-w-none md:min-w-[180px]"
@@ -308,7 +308,7 @@ function Headline({ open, slots, doors }: { open: number; slots: { live: number;
       <span className="text-body text-text-secondary">open</span>
       {slots.max > 0 && (
         <p data-testid="portfolio-breakdown" className="font-mono text-meta text-text-secondary">
-          <span aria-hidden="true" className="mr-2 text-text-muted">·</span>{slots.live} of {slots.max} agent slots
+          <span aria-hidden="true" className="mr-2 text-text-muted">·</span>{slots.live} of {slots.max}<span className="max-[359px]:hidden"> agent</span> slots
         </p>
       )}
       {doors && <div data-testid="portfolio-doors" className="-my-3 ml-auto self-center md:hidden">{doors}</div>}
