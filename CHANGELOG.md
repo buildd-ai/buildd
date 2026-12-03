@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Missions: phone filter row and 320pt header spacing (#6246)
+
 ## [0.413.0] - 2026-11-26
 
 ### Added
