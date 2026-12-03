@@ -42,9 +42,9 @@ export default function MobileTopBar({
     <div ref={barRef} data-testid="mobile-page-header" className={`md:hidden ${MOBILE_TOP_BAR_CLASS}`}>
       {children ?? (
         <>
-          {/* pr-1 reserves the 4px a -mx-1 trigger (TeamSwitcher) overhangs, so the
+          {/* pr-2 reserves the 4px a -mx-1 trigger (TeamSwitcher) overhangs plus 4px of air, so the
               bar's 8px gap to the right-hand controls is never eaten at 320pt. */}
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 pr-1 text-[13px] font-normal">{leading}</div>
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 pr-2 text-[13px] font-normal">{leading}</div>
           {trailing && <div className={MOBILE_TOP_BAR_CONTROLS_CLASS}>{trailing}</div>}
         </>
       )}
