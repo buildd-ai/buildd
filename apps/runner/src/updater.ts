@@ -735,6 +735,24 @@ export function buildHealthProbeSpawn(opts: {
 }
 
 /**
+ * A loopback port for the health probe, chosen by the OS.
+ *
+ * It was a fixed `PORT + 1`. Nothing reserves that port, and on a machine
+ * where another program held it the probe's `/health` poll reached that
+ * program, the post-teardown check read it as a leaked probe, and every update
+ * rolled back. Asking the OS for a free port removes the assumption. The port
+ * is released before the child binds it, so another process could take it in
+ * between; that only fails one attempt, which the retry budget covers.
+ */
+export async function pickHealthProbePort(): Promise<number> {
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response(null, { status: 404 }) });
+  const port = server.port;
+  await server.stop(true);
+  if (!port) throw new Error('the OS did not assign a port for the health probe');
+  return port;
+}
+
+/**
  * Resolves `p`, or `fallback` once `ms` has elapsed — whichever is first.
  * Always clears its timer, so it never keeps an idle event loop alive.
  */
