@@ -23,7 +23,7 @@ import { Outbox, createReplayHandler } from './outbox';
 import { parseOnceArgs, runOnceFromCli, ONCE_USAGE, EXIT_USAGE } from './run-once';
 import { classifyCliArgs, refuseInDevCheckout, RUNNER_USAGE, EXIT_CLI_USAGE, acpLauncherRefusal } from './cli-args';
 import { getCurrentCommit as getDiskCommit, checkForUpdate, applyUpdate, rollbackTo, hasTrackedChanges, hasCommitDrift, shouldShowUpdateAvailable, isUpdateStuck,
-  buildHealthProbeSpawn, AUTO_UPDATE_RETRY_LIMIT, PKG_VERSION,
+  buildHealthProbeSpawn, pickHealthProbePort, AUTO_UPDATE_RETRY_LIMIT, PKG_VERSION,
   isUpdateTargetReachable, classifyUpdateTarget, isNoProgressUpdate, canAttemptAutoUpdate, isAutoUpdateDisabled,
   reapChild, withTimeout, TRACKED_BRANCH, setRunnerUpdateSnapshotProvider, type RunnerUpdateSnapshot } from './updater';
 import { evaluateManualUpdateGate, performManualUpdate, type ManualUpdateDeps } from './update-gate';
@@ -1370,7 +1370,7 @@ async function runHealthProbe(): Promise<{ ok: boolean; detail: string }> {
 }
 
 async function runHealthProbeInner(): Promise<{ ok: boolean; detail: string }> {
-  const probePort = PORT + 1;
+  const probePort = await pickHealthProbePort();
   const probeHome = join(BUILDD_DIR, '.health-probe');
   try { mkdirSync(probeHome, { recursive: true }); } catch { /* the probe tolerates a missing home */ }
 
