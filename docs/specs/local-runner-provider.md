@@ -1,6 +1,6 @@
 ---
 title: Local Runner Provider
-status: draft
+status: active
 owner: max
 last_verified: 2026-11-14
 summary: A team MUST be able to serve embeddings and chat from one of its own runners' Ollama through a runner-polled relay with no secret, no mixed vector spaces and never a paid fallback.
@@ -8,7 +8,7 @@ domain: runners
 surfaces: [apps/web/src/app/api/workers/heartbeat/route.ts, packages/core/knowledge-store/embedding-config.ts, apps/web/src/lib/chat/models.ts, apps/runner/src/local-model-endpoint.ts]
 related: [pluggable-knowledge-store, runner-heartbeat, settings-models, knowledge-ingest-pipeline, voyage-spend-guard, provider-failover]
 keywords: [local_runner, ollama, relay, relay queue, model_relay_jobs, local_runner_unavailable, embedding dimensions, vector(768), vector(1536), per-namespace dimension, knowledge_namespaces, re-embed, lexical-only, local models, 11434, tunnel, funnel]
-verified_by: []
+verified_by: [packages/core/__tests__/model-relay-jobs.test.ts]
 assertions:
   - id: "relay-job-enqueue"
     type: "symbol"
