@@ -27,7 +27,7 @@ it('queued work is the last group, folded, and opens in place with every queued 
     const group = container.querySelector('[data-testid="activity-stage"][data-stage="queued"]')!;
     const rowLinks = () => [...group.querySelectorAll('[data-testid="activity-now-row"] a')].map(a => a.getAttribute('href'));
     const toggle = group.querySelector('button')!;
-    expect(toggle.textContent).toContain('5 queued');
+    expect(toggle.textContent).toContain('Queued deliveries');
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(rowLinks()).toHaveLength(0);
     act(() => toggle.click());

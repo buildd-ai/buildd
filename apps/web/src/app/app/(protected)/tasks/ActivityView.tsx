@@ -391,7 +391,7 @@ function QueuedGroup({ deliveries, nowMs }: { deliveries: readonly NowDelivery[]
   const [open, setOpen] = useExpanded('stage:queued');
   return (
     <section id="now-queued" data-testid="activity-stage" data-stage="queued" aria-label={NOW_STAGE_LABEL.queued} data-focus-key="stage:queued">
-      <Disclosure summary={<span className="text-meta text-text-muted">{deliveries.length} queued</span>} open={open} onOpenChange={setOpen}>
+      <Disclosure summary={<span className="text-meta text-text-muted">Queued deliveries</span>} open={open} onOpenChange={setOpen}>
         <div className="md:max-w-[640px]">
           {deliveries.map(d => <NowRowView key={d.id} delivery={d} nowMs={nowMs} />)}
         </div>

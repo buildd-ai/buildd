@@ -104,12 +104,15 @@ export default function Pipeline({ deliveries, layout = 'stack', hrefFor, classN
         const cellClass = queued
           ? `flex min-h-11 ${row ? 'items-center py-4' : 'items-start'}`
           : `flex min-h-11 min-w-0 border-l border-border-default ${row ? 'flex-row flex-wrap items-center gap-x-3.5 gap-y-1.5 px-5 py-4' : 'flex-col gap-1.5 px-2.5'}`;
+        // On the phone a stage with nothing in it is muted and small, so the
+        // one that has work reads first and the strip stays compact.
+        const quiet = !row && group.length === 0;
         const body = (
           <>
-            <span className="flex flex-col gap-1.5">
+            <span className={`flex flex-col ${quiet ? 'gap-0.5 text-text-muted opacity-60' : 'gap-1.5'}`}>
               <span
                 data-count={group.length}
-                className={`font-mono font-semibold leading-none ${row ? 'text-[32px]' : 'text-[28px]'}`}
+                className={`font-mono font-semibold leading-none ${row ? 'text-[32px]' : quiet ? 'text-[16px]' : 'text-[28px]'}`}
               >
                 {group.length}
               </span>
