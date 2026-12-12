@@ -1,4 +1,5 @@
 import { claimAreaClass } from '@buildd/core/orchestration-claim-learning-evidence';
+import { appendPrActivity } from '@/lib/pr-activity-comment';
 import { CLAIM_HOLD_DECISION } from '@buildd/core/orchestration-claim-decision';
 import type { RunProgressReaders } from '@/lib/run-progress-read';
 import { readPrReviewStatus } from '@/lib/pr-review-request';
@@ -533,5 +534,4 @@ export const TASK_REACH_REFUSAL = async (...args: Parameters<typeof import('@/li
  * (lib/pr-activity-comment.ts). Core detectors that note a fact on the comment
  * (lib/pr-stacked.ts `announceStackedPr`) are handed this instead of importing it.
  */
-export const PR_ACTIVITY_APPEND = async (...args: Parameters<typeof import('@/lib/pr-activity-comment').appendPrActivity>) =>
-  (await import('@/lib/pr-activity-comment')).appendPrActivity(...args);
+export const PR_ACTIVITY_APPEND = appendPrActivity;
