@@ -1048,6 +1048,24 @@ describe('installer', () => {
     expect(out).toContain('(its own .mcp.json)');
   });
 
+  it("--global bridges a workspace folder whose own .mcp.json reads ${BUILDD_API_KEY}, and says why", async () => {
+    // Claude Code expands that variable from its own environment: a session not
+    // started from a shell that exports it (desktop app, IDE) never reaches buildd.
+    const own = join(home, 'code', 'self-configured');
+    checkout(own, 'acme/own');
+    const fileUrl = 'https://b.test/api/mcp?repo=acme/own';
+    writeFileSync(join(own, '.mcp.json'), JSON.stringify({ mcpServers: { buildd: { type: 'http', url: fileUrl, headers: { Authorization: 'Bearer ${BUILDD_API_KEY}' } } } }));
+    writeFileSync(join(home, '.claude.json'), JSON.stringify({ projects: { [claudeProjectKey(own)]: {} } }));
+    const l = login(['acme/own']);
+    const r = await runCli(['--global', '--client=claude'], { home, cwd: home, runtime: '/usr/bin/node', ...l });
+    expect(r.code).toBe(0);
+    const cfg = JSON.parse(readFileSync(join(home, '.claude.json'), 'utf8'));
+    expect(cfg.projects[claudeProjectKey(own)].mcpServers.buildd).toEqual({ type: 'http', url: fileUrl, headers: { Authorization: 'Bearer bld_test' } });
+    const out = r.lines.join('\n');
+    expect(out).toContain('reads ${BUILDD_API_KEY}');
+    expect(out).toContain('~/code/self-configured');
+  });
+
   it('--here --oauth uses OAuth for a workspace folder, and the key for a folder that is not one yet', async () => {
     const ws = join(home, 'code', 'widget');
     const fresh = join(home, 'new-idea');

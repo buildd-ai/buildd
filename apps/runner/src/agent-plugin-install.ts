@@ -318,6 +318,8 @@ export interface McpPlan {
   selfConfigured: Array<{ path: string; repo: string | null }>;
   /** An old user-wide buildd entry was removed. */
   removedGlobal: boolean;
+  /** Folders whose own .mcp.json reads ${BUILDD_API_KEY}, now with a local entry holding the login key. */
+  bridged: string[];
 }
 
 export function builddMcpEntry(server: string, apiKey: string): Json {
@@ -379,6 +381,26 @@ export async function probeAccountOAuth(server: string, fetchImpl: typeof fetch 
 }
 
 const OAUTH_MCP_URL = /\/api\/mcp-oauth\/[^/?#]+\/?$/;
+
+// A repo's own .mcp.json may read the key from the environment
+// (`Authorization: Bearer ${BUILDD_API_KEY}`). Claude Code expands that from its
+// own environment, which only a shell that exports the variable provides: a
+// desktop app, an IDE or another launcher starts it without, and the buildd
+// server is then never reached. A local entry (~/.claude.json) takes precedence
+// over the project file, so install bridges such a folder with one.
+const KEY_ENV_REF = /\$\{BUILDD_API_KEY(?::-[^}]*)?\}/;
+
+/** The URL of the buildd server in dir/.mcp.json whose auth reads ${BUILDD_API_KEY}, or null. */
+export function projectMcpKeyEnvUrl(dir: string): string | null {
+  try {
+    const servers = JSON.parse(readFileSync(join(dir, '.mcp.json'), 'utf8'))?.mcpServers ?? {};
+    for (const s of Object.values(servers) as Json[]) {
+      const auth = s?.headers?.Authorization;
+      if (isBuilddMcpEntry(s) && typeof auth === 'string' && KEY_ENV_REF.test(auth)) return s.url;
+    }
+  } catch { /* no file, or not JSON */ }
+  return null;
+}
 
 /** An entry named buildd pointing at a buildd MCP endpoint (key or OAuth): ours to move. */
 export function isBuilddMcpEntry(entry: unknown): boolean {
@@ -453,8 +475,13 @@ export function planMcpRegistration(opts: {
   isOtherTeam?: (repo: string | null) => boolean;
   mode: McpMode;
   cwd: string;
+  /**
+   * Local entry for a folder whose own .mcp.json reads ${BUILDD_API_KEY}, given
+   * that file's URL; null when the URL is not the login's server.
+   */
+  bridgeEntry?: (url: string) => Json | null;
   /** Candidate folders with their repo (owner/name), e.g. every folder Claude Code has opened. */
-  candidates: Array<{ path: string; repo: string | null; projectMcp?: boolean }>;
+  candidates: Array<{ path: string; repo: string | null; projectMcp?: boolean; projectMcpKeyEnv?: string | null }>;
   workspaceRepos: string[];
   /** Whose path form the keys take; defaults to this machine's. */
   platform?: NodeJS.Platform;
@@ -463,7 +490,7 @@ export function planMcpRegistration(opts: {
   const platform = opts.platform ?? process.platform;
   if (opts.mode === 'everywhere') {
     config.mcpServers = { ...(config.mcpServers ?? {}), buildd: opts.entry };
-    return { config, folders: [], selfConfigured: [], removedGlobal: false, repaired: [] };
+    return { config, folders: [], selfConfigured: [], removedGlobal: false, repaired: [], bridged: [] };
   }
   const otherTeam = (repo: string | null) => opts.isOtherTeam?.(repo) ?? false;
   const repaired: string[] = [];
@@ -487,7 +514,18 @@ export function planMcpRegistration(opts: {
   }
   // A folder with its own .mcp.json is left alone, unless a local key entry from
   // a team that cannot reach its workspace shadows that file: then it signs in
-  // with OAuth instead.
+  // with OAuth instead. Or unless the file reads ${BUILDD_API_KEY}: a workspace
+  // folder the key's team reaches then gets a local entry with the login key,
+  // unless it already signs in with OAuth.
+  const bridged: string[] = [];
+  for (const f of selfConfigured) {
+    if (!f.projectMcpKeyEnv || !isWorkspace(f) || otherTeam(f.repo)) continue;
+    const entry = opts.bridgeEntry?.(f.projectMcpKeyEnv) ?? null;
+    const project = config.projects[f.path] ?? {};
+    if (!entry || builddMcpAuthKind(project.mcpServers?.buildd) === 'OAuth') continue;
+    config.projects[f.path] = { ...project, mcpServers: { ...(project.mcpServers ?? {}), buildd: entry } };
+    bridged.push(f.path);
+  }
   for (const f of selfConfigured) {
     const project = config.projects[f.path];
     if (!project || builddMcpAuthKind(project.mcpServers?.buildd) !== 'key' || !otherTeam(f.repo)) continue;
@@ -502,14 +540,17 @@ export function planMcpRegistration(opts: {
     config.mcpServers = rest;
     removedGlobal = true;
   }
-  return { config, folders: written, selfConfigured: selfConfigured.map(({ path, repo }) => ({ path, repo })), removedGlobal, repaired };
+  return { config, folders: written, selfConfigured: selfConfigured.map(({ path, repo }) => ({ path, repo })), removedGlobal, repaired, bridged };
 }
 
 /** Folders Claude Code has opened (its own project list) plus cwd, that still exist, with their repo. */
-export function candidateFolders(claudeJson: Json, cwd: string, platform: NodeJS.Platform = process.platform): Array<{ path: string; repo: string | null; projectMcp: boolean }> {
+export function candidateFolders(claudeJson: Json, cwd: string, platform: NodeJS.Platform = process.platform): Array<{ path: string; repo: string | null; projectMcp: boolean; projectMcpKeyEnv: string | null }> {
   const paths = new Set<string>([...Object.keys(claudeJson?.projects ?? {}), cwd].map(p => claudeProjectKey(p, platform)));
   return [...paths].filter(p => existsSync(p)).sort()
-    .map(path => ({ path, repo: gitRepo(path), projectMcp: hasProjectBuilddMcp(gitRoot(path) ?? path) }));
+    .map(path => {
+      const root = gitRoot(path) ?? path;
+      return { path, repo: gitRepo(path), projectMcp: hasProjectBuilddMcp(root), projectMcpKeyEnv: projectMcpKeyEnvUrl(root) };
+    });
 }
 
 function readBuilddConfig(home: string, env: Record<string, string | undefined>): { apiKey: string | null; server: string } {
@@ -558,7 +599,12 @@ export function mcpStatusLines(home: string, env: Record<string, string | undefi
   for (const [path, project] of Object.entries((cfg?.projects ?? {}) as Record<string, Json>).sort(([a], [b]) => a.localeCompare(b))) {
     const entry = project?.mcpServers?.buildd;
     const kind = builddMcpAuthKind(entry);
-    if (!kind) continue;
+    if (!kind) {
+      if (existsSync(path) && projectMcpKeyEnvUrl(gitRoot(path) ?? path)) {
+        rows.push([tilde(path, home), "its .mcp.json reads ${BUILDD_API_KEY}, which sessions not started from your shell (desktop app, IDE) don't have: run buildd install --global"]);
+      }
+      continue;
+    }
     let note = '';
     if (claudeProjectKey(path, platform) !== path) {
       rows.push([path, `${entryLabel(entry)}  Claude Code doesn't read this entry: run buildd install --here there (or --global) to move it`]);
@@ -679,6 +725,14 @@ async function registerMcp(mode: McpMode, oauth: boolean, asAgent: boolean, home
   }
   const plan = planMcpRegistration({
     claudeJson, entry: builddMcpEntry(server, apiKey), mode, cwd, platform: e.platform,
+    // --oauth writes no key anywhere, so it bridges nothing.
+    bridgeEntry: url => {
+      if (oauth) return null;
+      try {
+        if (new URL(url).origin !== new URL(server).origin) return null;
+      } catch { return null; }
+      return { type: 'http', url, headers: { Authorization: `Bearer ${apiKey}` } };
+    },
     oauthEntry: repo => {
       // The one connection needs no workspace id, so it also covers a folder that is not a workspace yet.
       if (accountEntry) return accountEntry;
@@ -746,6 +800,10 @@ async function registerMcp(mode: McpMode, oauth: boolean, asAgent: boolean, home
     if (plan.removedGlobal) lines.push('  Removed the old every-session entry, so other folders load no buildd tools.');
     if (plan.repaired.length) {
       lines.push(`  Switched ${plan.repaired.length} folder${plan.repaired.length === 1 ? '' : 's'} from a key whose team can't reach their workspace to OAuth: ${plan.repaired.map(p => tilde(p, home)).join(', ')}`);
+    }
+    if (plan.bridged.length) {
+      lines.push(`  ${plan.bridged.length === 1 ? 'This folder\'s' : 'These folders\''} own .mcp.json reads \${BUILDD_API_KEY}, which sessions not started from your shell (desktop app, IDE) don't have,`);
+      lines.push(`  so a local entry with your login key now takes precedence: ${plan.bridged.map(p => tilde(p, home)).join(', ')}`);
     }
     if (hookAuth?.kind !== 'presence') lines.push("  Only your login key's team is included. Run buildd login again to include every team you're in.");
     if (oauth && plan.folders.some(f => f.oauth)) lines.push(...oauthNotes());
