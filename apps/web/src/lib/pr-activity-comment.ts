@@ -89,7 +89,9 @@ export type PrActivityKind =
   | 'composition_verified'
   | 'composition_delta_approved'
   | 'blocked_on_trunk'
-  | 'trunk_recovered';
+  | 'trunk_recovered'
+  // The head branch carries another open PR's commits (lib/pr-stacked.ts).
+  | 'stacked_on';
 
 export interface PrActivityEntry {
   kind: PrActivityKind;
@@ -158,6 +160,8 @@ interface Rendered {
   urlLabel?: string;
   /** Not a state change — never becomes the header on its own. */
   aside?: boolean;
+  /** The label already spells out `detail`; the row does not append it again. */
+  ownsDetail?: boolean;
 }
 
 /** Running facts the timeline has established by the time it reaches an entry. */
@@ -327,6 +331,9 @@ function present(e: NormalizedEntry, story: Story): Rendered {
       return { tone: 'waiting', label: 'Blocked on a red base branch', status: 'CI retries paused until the base is green' };
     case 'trunk_recovered':
       return { tone: 'done', label: 'Base branch green again', status: 'resuming' };
+    case 'stacked_on':
+      // `detail` is the other PR(s), "#N". A fact about the branch, not a state.
+      return { tone: 'plain', label: `Stacked on ${e.detail ?? 'another open PR'}`, ownsDetail: true, noteLabel: 'What to do', aside: true };
   }
 }
 
@@ -480,7 +487,7 @@ export function renderPrActivityComment(
     if (!p.aside || !head) head = { entry: e, p };
 
     const moot = i < lastPushIdx && QUEUED_FIX_KINDS.has(e.kind);
-    const detail = [e.detail, moot ? `superseded by the push at${kept[lastPushIdx].sha ? ` \`${kept[lastPushIdx].sha}\`` : ' a later head'}` : null]
+    const detail = [p.ownsDetail ? null : e.detail, moot ? `superseded by the push at${kept[lastPushIdx].sha ? ` \`${kept[lastPushIdx].sha}\`` : ' a later head'}` : null]
       .filter(Boolean).map((d) => ` · ${d}`).join('');
     rows.push(`- \`${formatOffset(start!, e.at)}\` ${rowGlyph(p.tone)}${p.label}${detail}${links(e, p, seenTasks)}`);
     if (e.note) {
@@ -576,6 +583,7 @@ const KNOWN_KINDS: ReadonlySet<string> = new Set<PrActivityKind>([
   'review_superseded_by_merge', 'work_superseded',
   'human_applied_recommendation', 'human_override_merge', 'fix_pr_opened', 'release_amended', 'merged', 'closed_unmerged',
   'push_pending', 'push_undeliverable', 'composition_verified', 'composition_delta_approved', 'blocked_on_trunk', 'trunk_recovered',
+  'stacked_on',
 ]);
 
 /** A webhook redelivery of the newest entry — same kind and the same facts. */
@@ -686,6 +694,11 @@ async function findActivityComment(
  *
  * `workspaceId` selects the wall clock: timestamps render in the owning team's
  * timezone. Omit it and the comment stamps in UTC.
+ *
+ * `oncePerKind` keeps one row of the entry's kind: a later write replaces the
+ * newest row of that kind in place (keeping its time) instead of appending, and
+ * an identical one changes nothing — for a fact re-read on every push
+ * (`stacked_on`) that must not stack a row per push.
  */
 export async function appendPrActivity(params: {
   installationId: number;
@@ -694,9 +707,10 @@ export async function appendPrActivity(params: {
   entry: PrActivityEntry;
   onlyIfPresent?: boolean;
   updateKind?: PrActivityKind;
+  oncePerKind?: boolean;
   workspaceId?: string | null;
 }): Promise<AppendResult> {
-  const { installationId, repoFullName, prNumber, entry, onlyIfPresent, updateKind, workspaceId } = params;
+  const { installationId, repoFullName, prNumber, entry, onlyIfPresent, updateKind, oncePerKind, workspaceId } = params;
   const diverted = await divertIfKernelOwned({ repoFullName, prNumber, entry, workspaceId });
   if (diverted) return { action: 'diverted', deliveryId: diverted };
   try {
@@ -708,12 +722,19 @@ export async function appendPrActivity(params: {
     if (existing) {
       const entries = parsePrActivityState(existing.body);
       const last = entries[entries.length - 1];
-      if (last && sameEntry(normalize(last), next)) {
+      const sameKindIdx = oncePerKind ? entries.map((e) => e.kind).lastIndexOf(next.kind) : -1;
+      if (sameKindIdx < 0 && last && sameEntry(normalize(last), next)) {
         return { action: 'unchanged', commentId: existing.id };
       }
       // If updateKind is specified, find and update that entry instead of appending
       let updated = entries;
-      if (updateKind) {
+      if (sameKindIdx >= 0) {
+        const prior = normalize(entries[sameKindIdx]!);
+        if (sameEntry(prior, next) && (prior.note ?? null) === (next.note ?? null)) {
+          return { action: 'unchanged', commentId: existing.id };
+        }
+        updated = entries.map((e, i) => (i === sameKindIdx ? { ...next, at: prior.at } : e));
+      } else if (updateKind) {
         updated = entries.map((e) => (e.kind === updateKind ? { ...e, ...next } : e));
       } else {
         updated = [...entries, next];

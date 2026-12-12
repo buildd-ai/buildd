@@ -83,6 +83,8 @@ const BASE = {
     { filename: 'src/a.ts', additions: 3, deletions: 1, status: 'modified', patch: '@@ -1 +1 @@\n-x\n+y' },
   ] as any,
   prBody: null,
+  // Supplied, like prFiles: these tests are about the diff recipe, not stacking.
+  stacked: [],
 };
 
 beforeEach(() => {
@@ -92,6 +94,30 @@ beforeEach(() => {
   artifactRows = [];
   githubCalls = [];
   githubApiImpl = () => Promise.reject(new Error('unmocked githubApi call'));
+});
+
+describe('buildReviewerContext — stacked on another open PR', () => {
+  it('detects it when not supplied and tells the reviewer those commits are not this PR\'s scope', async () => {
+    const ghCommit = (sha: string, parent: string) => ({ sha, parents: [{ sha: parent }] });
+    githubApiImpl = async (path) => {
+      if (path.startsWith('/repos/org/repo/pulls/42/commits')) return [ghCommit('c1'.padEnd(40, '1'), 'base'), ghCommit('c2'.padEnd(40, '2'), 'c1'.padEnd(40, '1')), ghCommit(HEAD, 'c2'.padEnd(40, '2'))];
+      if (path.startsWith('/repos/org/repo/pulls?state=open')) return [{ number: 41, state: 'open', head: { sha: 'c2'.padEnd(40, '2'), ref: 'other' }, base: { ref: 'dev' } }];
+      throw new Error(`unexpected ${path}`);
+    };
+    const { stacked: _omit, ...rest } = BASE;
+    const out = await buildReviewerContext({ ...rest, baseRef: 'dev' });
+    expect(out).toContain('## Stacked on another open PR');
+    expect(out).toContain('#41: 2 commits');
+    expect(out).toContain('do not report them as scope creep');
+    expect(out).toContain('Rebase onto `dev`');
+    // Ahead of the file list, which still includes the other PR's files.
+    expect(out.indexOf('## Stacked on another open PR')).toBeLessThan(out.indexOf('## PR Files Changed'));
+  });
+
+  it('adds nothing for a PR cut from the base', async () => {
+    const out = await buildReviewerContext({ ...BASE, baseRef: 'dev' });
+    expect(out).not.toContain('Stacked on');
+  });
 });
 
 describe('buildReviewerContext — base ref and diff recipe (V5)', () => {

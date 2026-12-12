@@ -716,3 +716,38 @@ describe('queued fix rows are marked moot by a later push', () => {
     expect(live).not.toContain('superseded by the push');
   });
 });
+
+describe('stacked_on — the branch carries another open PR\'s commits', () => {
+  const stacked = { kind: 'stacked_on' as const, detail: '#10', note: 'Rebase onto `dev`, or wait for #10 to merge.', at: at(0) };
+
+  it('renders "Stacked on #N" once, as an aside that never replaces a later state', () => {
+    const body = renderPrActivityComment([stacked, { kind: 'review_queued', at: at(1) }]);
+    expect(body).toContain('Stacked on #10');
+    expect(body).not.toContain('Stacked on #10 · #10');
+    expect(body).toContain('<summary>What to do</summary>');
+    expect(headerOf(body)).toContain('Review queued');
+    expect(parsePrActivityState(body).map((e) => e.kind)).toEqual(['stacked_on', 'review_queued']);
+  });
+
+  it('oncePerKind replaces the existing row in place instead of stacking one per push', async () => {
+    listResponse = [{ id: 55, body: renderPrActivityComment([stacked, { kind: 'review_queued', at: at(1) }]) }];
+    const result = await appendPrActivity({
+      installationId: 42, repoFullName: 'o/r', prNumber: 7, oncePerKind: true,
+      entry: { kind: 'stacked_on', detail: '#10, #11', note: 'Rebase onto `dev`.', at: at(30) },
+    });
+    expect(result).toEqual({ action: 'updated', commentId: 55 });
+    const patch = calls.find((c) => c.options.method === 'PATCH')!;
+    const parsed = parsePrActivityState(bodyOf(patch));
+    expect(parsed.map((e) => e.kind)).toEqual(['stacked_on', 'review_queued']);
+    expect(parsed[0]).toMatchObject({ detail: '#10, #11', at: at(0) });
+  });
+
+  it('oncePerKind with an identical entry changes nothing, even when it is not the newest row', async () => {
+    listResponse = [{ id: 55, body: renderPrActivityComment([stacked, { kind: 'review_queued', at: at(1) }]) }];
+    const result = await appendPrActivity({
+      installationId: 42, repoFullName: 'o/r', prNumber: 7, oncePerKind: true, entry: { ...stacked, at: at(40) },
+    });
+    expect(result).toEqual({ action: 'unchanged', commentId: 55 });
+    expect(calls.some((c) => c.options.method === 'PATCH')).toBe(false);
+  });
+});

@@ -632,6 +632,8 @@ mock.module('@/lib/pr-review-request', () => ({
   listWorkspaceRoles: mockListWorkspaceRoles,
 }));
 
+const mockAnnounceStackedPr = mock(async (_input: any): Promise<any[]> => []);
+mock.module('@/lib/pr-stacked', () => ({ announceStackedPr: mockAnnounceStackedPr }));
 const mockSchedulePrScopeReconcile = mock((_input: any) => {});
 mock.module('@/lib/pr-scope-reconcile-trigger', () => ({
   schedulePrScopeReconcile: mockSchedulePrScopeReconcile,
@@ -4058,6 +4060,28 @@ describe('POST /api/github/webhook', () => {
       ]);
     });
 
+    it('checks a freshly opened PR for commits of another open PR (stacked)', async () => {
+      mockWorkersFindFirst.mockReturnValue({ id: 'w-open', workspaceId: 'ws1', taskId: 'task-open', prNumber: 42 });
+      mockWorkspacesFindMany.mockReturnValue([]);
+      mockAnnounceStackedPr.mockClear();
+
+      await POST(createWebhookRequest('pull_request', {
+        action: 'opened',
+        pull_request: {
+          number: 42, merged: false, draft: false,
+          head: { ref: 'buildd/abc-fix', sha: 'sha-42' }, base: { ref: 'dev' },
+          html_url: 'https://github.com/test-org/test-repo/pull/42',
+        },
+        repository: { full_name: 'test-org/test-repo' },
+        installation: { id: 5000 },
+      }));
+
+      expect(mockAnnounceStackedPr).toHaveBeenCalledTimes(1);
+      expect(mockAnnounceStackedPr.mock.calls[0][0]).toMatchObject({
+        prNumber: 42, headSha: 'sha-42', headRef: 'buildd/abc-fix', baseRef: 'dev', workspaceId: 'ws1',
+      });
+    });
+
     it.each([
       ['converted_to_draft', true],
       ['ready_for_review', false],
@@ -4996,6 +5020,19 @@ describe('POST /api/github/webhook', () => {
         repoFullName: 'test-org/test-repo',
         prNumber: 42,
         expectedHeadSha: NEW_SHA,
+      });
+    });
+
+    it('checks the pushed head for commits of another open PR (stacked) and notes it on the PR', async () => {
+      withAgentReviewWorkspaceAndWorker();
+      withChangesRequestedVerdict();
+      mockAnnounceStackedPr.mockClear();
+
+      await POST(createWebhookRequest('pull_request', makeSynchronizePayload()));
+
+      expect(mockAnnounceStackedPr).toHaveBeenCalledTimes(1);
+      expect(mockAnnounceStackedPr.mock.calls[0][0]).toMatchObject({
+        installationId: 5000, repoFullName: 'test-org/test-repo', prNumber: 42, headSha: NEW_SHA, workspaceId: 'ws1',
       });
     });
 

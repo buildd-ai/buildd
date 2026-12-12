@@ -27,6 +27,7 @@ import { emit } from '@/lib/core-emit';
 import { emitHeldReleaseOutcome } from '@/lib/task-outcome-event';
 import { handleReleasePrCiSuccess, settleHeldReleasesOnClose } from '@/lib/held-pr-tasks';
 import { PR_OPENED_POLICY, maybeAutoReviewUnownedPr, republishPrHeads } from '@/modules';
+import { announceStackedPr } from '@/lib/pr-stacked';
 import type { PrOwnerFact } from '@/lib/core-events';
 import { maybePostWorkTrackerIssueUpdate, runMergedPrWork } from '@/lib/pr-merged-work';
 import { completeTaskOnBranchMatchMerge, legacyCompleteTaskOnMerge } from '@/lib/pr-merged-legacy-task';
@@ -1081,6 +1082,22 @@ async function handlePullRequestEvent(event: {
           repoFullName: repository.full_name,
           prNumber: pr.number,
           expectedHeadSha: pr.head.sha,
+        });
+      }
+
+      // Stacked on another open PR (lib/pr-stacked.ts): the head branch also
+      // carries that PR's commits. Noted on the activity comment ("Stacked on
+      // #N") before the reviewer is dispatched below, whose prompt carries the
+      // same fact. At most four GitHub reads; never throws, never blocks.
+      if (event.installation && pr.head?.sha && (action === 'opened' || action === 'synchronize')) {
+        await announceStackedPr({
+          installationId: event.installation.id,
+          repoFullName: repository.full_name,
+          prNumber: pr.number,
+          headSha: pr.head.sha,
+          headRef: pr.head.ref ?? null,
+          baseRef: pr.base?.ref ?? null,
+          workspaceId: openWorker.workspaceId,
         });
       }
 
