@@ -29,6 +29,8 @@
  *   8. Relay queue expiry and retention (@buildd/core/model-relay
  *      `sweepRelayJobs`): a runner's claim sweeps too, but an idle team's
  *      rows would otherwise linger past their deadline and retention.
+ *   9. Fixes waiting for a runner (./fix-waiting-runner.ts): a CI or review
+ *      fix still unclaimed past its threshold says so on its PR, once.
  *
  * They live here so a deployment that schedules only the `core` cron profile
  * keeps them (cron-manifest.json, `cron:sync --profile core,ops`). On
@@ -45,6 +47,7 @@ import { runStaleWorkerCleanup } from './stale-workers';
 import { sweepAbandonedPathClaims } from './path-claims';
 import { sweepGuessedEdges } from './guessed-edges';
 import { sweepSerialLanes } from './lanes';
+import { sweepFixesWaitingForRunner } from './fix-waiting-runner';
 import { detachInteractiveWorkersOfEndedTasks } from '@/lib/interactive-detach';
 import { sweepStaleUploads } from '@/lib/artifact-upload';
 import { removeOrphanChatAttachments } from '@/lib/artifact-attachment-cleanup';
@@ -99,9 +102,11 @@ async function runCronJob(report: CronReport): Promise<NextResponse> {
     console.error('[maintenance] relay job sweep failed', err instanceof Error ? err.message : err);
     return { expired: 0, requeued: 0, lost: 0, pruned: 0 };
   });
-  const result = { heartbeatOrphans, abandonedClaimsReleased, interactiveDetached, guessedEdgesStripped, laneTasksSynced, uploads, chatAttachments, teamFiles, oauthClientsPruned, specsAutoApproved, accessRequestsExpired, relayJobs };
+  // 10. A queued CI/review fix no runner has claimed says so on its PR (once per task).
+  const fixesWaitingForRunner = await sweepFixesWaitingForRunner(now);
+  const result = { heartbeatOrphans, abandonedClaimsReleased, interactiveDetached, guessedEdgesStripped, laneTasksSynced, uploads, chatAttachments, teamFiles, oauthClientsPruned, specsAutoApproved, accessRequestsExpired, relayJobs, fixesWaitingForRunner };
   // Nothing to repair is the healthy state, so changed=0 with errors=0 is fine.
   // Every sweep logs and swallows its own failures, so errors stays 0 here.
-  report({ changed: heartbeatOrphans + abandonedClaimsReleased + interactiveDetached + guessedEdgesStripped + uploads.finalized + uploads.removed + chatAttachments.removed + teamFiles.removed + oauthClientsPruned + specsAutoApproved.approved + accessRequestsExpired + relayJobs.expired + relayJobs.requeued + relayJobs.lost + relayJobs.pruned, errors: 0, result });
+  report({ changed: heartbeatOrphans + abandonedClaimsReleased + interactiveDetached + guessedEdgesStripped + uploads.finalized + uploads.removed + chatAttachments.removed + teamFiles.removed + oauthClientsPruned + specsAutoApproved.approved + accessRequestsExpired + relayJobs.expired + relayJobs.requeued + relayJobs.lost + relayJobs.pruned + fixesWaitingForRunner, errors: 0, result });
   return NextResponse.json(result);
 }
