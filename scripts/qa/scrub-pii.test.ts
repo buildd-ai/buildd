@@ -167,7 +167,7 @@ const SAFE: Record<string, string[]> = {
   // A user id (who confirmed the link), not free text.
   skill_spec_links: ['confirmed_by'],
   voyage_usage_monthly: ['month'],
-  voyage_usage_daily: ['model', 'corpus', 'caller'],
+  voyage_usage_daily: ['model', 'corpus', 'caller', 'embedding_provider'],
   model_relay_usage_daily: ['kind', 'model'], // code-defined job kind and an Ollama tag
   teams: ['local_runner', // { runner id, Ollama tag } (LocalRunnerConfig), never a URL or key
     'subscription_wall_fallback', // a choice id and a dollar cap (packages/core/wall-fallback.ts)
