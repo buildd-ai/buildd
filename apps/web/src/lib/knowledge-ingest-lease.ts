@@ -23,11 +23,28 @@
  *
  * Reclaim runs inline on live paths rather than from a cron: the runner claim
  * poll, the manual enqueue route, and the webhook enqueue path all call it. A
- * dedicated cron would be one more trigger that can silently never fire.
+ * dedicated cron would be one more trigger that can silently never fire. The
+ * runner claim poll is also the only thing that executes a full job, so a
+ * sweep that runs there is never needed when it does not run.
+ *
+ * Parked lost diffs: a lost diff is parked in `error` and a full-scope recovery
+ * job is inserted with `onConflictDoNothing`. When another full job already held
+ * the repo's active slot, that insert did nothing, and since the scan below only
+ * reads `queued`/`running`, nothing came back to the parked row: the repo's
+ * index waited on a GitHub redelivery that may never come. `sweepParkedLostDiffs`
+ * re-enqueues a full ingest for such rows after PARKED_RECOVERY_WAIT_MS, deduped
+ * against a queued/running full job for the repo, capped at
+ * MAX_PARKED_RECOVERY_ATTEMPTS tries (counted in the parked row's `attempts`).
  */
 import { db } from '@buildd/core/db';
 import { knowledgeIngestJobs } from '@buildd/core/db/schema';
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, or } from 'drizzle-orm';
+import {
+  LOST_DIFF_PARK_PREFIX,
+  PARKED_RECOVERY_LOOKBACK_MS,
+  PARKED_RECOVERY_WAIT_MS,
+  parkedRecoveryState,
+} from '@buildd/core/knowledge-store/ingest-recovery';
 
 /** Lease TTL granted to a runner claiming a full job. Renewed by /files batches. */
 export const FULL_LEASE_MS = 60 * 60 * 1000;
@@ -117,6 +134,10 @@ export interface ReclaimSummary {
   escalated: string[];
   /** Queued jobs nothing will pick up — reported, not mutated. */
   stalled: Array<{ id: string; workspaceId: string; repo: string; scope: string; ageMs: number }>;
+  /** Parked lost-diff ids for which the sweep enqueued a full recovery ingest. */
+  recovered: string[];
+  /** Parked lost-diff ids waiting on a full job that already holds the repo's slot. */
+  recoveryDeferred: string[];
   /** CAS losses — another reclaimer/executor got there first. */
   raceLost: number;
 }
@@ -124,7 +145,16 @@ export interface ReclaimSummary {
 type JobRow = typeof knowledgeIngestJobs.$inferSelect;
 
 function emptySummary(): ReclaimSummary {
-  return { scanned: 0, requeued: [], parked: [], escalated: [], stalled: [], raceLost: 0 };
+  return {
+    scanned: 0,
+    requeued: [],
+    parked: [],
+    escalated: [],
+    stalled: [],
+    recovered: [],
+    recoveryDeferred: [],
+    raceLost: 0,
+  };
 }
 
 /**
@@ -154,7 +184,11 @@ async function requeue(job: JobRow, now: Date): Promise<boolean> {
   return updated.length > 0;
 }
 
-/** Park a row in `error` — terminal, and excluded by the idempotency predicate. */
+/**
+ * Park a row in `error` — terminal, and excluded by the idempotency predicate.
+ * A parked diff row's `attempts` restarts at 0 and then counts recovery tries
+ * by `sweepParkedLostDiffs`; `heartbeatAt` starts its wait.
+ */
 async function park(job: JobRow, reason: string, now: Date): Promise<boolean> {
   const updated = await db
     .update(knowledgeIngestJobs)
@@ -164,6 +198,7 @@ async function park(job: JobRow, reason: string, now: Date): Promise<boolean> {
       finishedAt: now,
       leaseOwner: null,
       leaseExpiresAt: null,
+      ...(job.scope === 'diff' ? { attempts: 0, heartbeatAt: now } : {}),
     })
     .where(
       and(
@@ -214,7 +249,8 @@ async function applyReclaim(
   if (verdict === 'exhausted') {
     const reason =
       `ingest lease expired ${job.attempts ?? 0}x without completion ` +
-      `(last owner: ${job.leaseOwner ?? 'none'}) — parked so a redelivery can re-enqueue`;
+      `(last owner: ${job.leaseOwner ?? 'none'}) — parked` +
+      (job.scope === 'diff' ? '; a full ingest will recover it' : ' so a re-enqueue can retry it');
     if (await park(job, reason, now)) {
       out.parked.push(job.id);
       if (job.scope === 'diff' && (await enqueueFullRecovery(job))) out.escalated.push(job.id);
@@ -228,9 +264,11 @@ async function applyReclaim(
     if (job.scope === 'diff') {
       // Nothing else executes diff jobs, so a queued-too-long diff row is lost
       // for good: park it (unblocking the idempotency index) and escalate.
+      // The full insert below can no-op against an active full job, so the
+      // text promises only what the sweep guarantees.
       const reason =
-        'diff ingest job was never executed (webhook background run lost) — ' +
-        'escalated to a full ingest; parked so a redelivery can re-enqueue';
+        `${LOST_DIFF_PARK_PREFIX} (webhook background run lost) — ` +
+        'parked; a full ingest will recover it';
       if (await park(job, reason, now)) {
         out.parked.push(job.id);
         if (await enqueueFullRecovery(job)) out.escalated.push(job.id);
@@ -248,6 +286,106 @@ async function applyReclaim(
       scope: job.scope,
       ageMs: queuedAgeMs(job, now),
     });
+  }
+}
+
+/** Rows the parked-diff sweep examines per pass. */
+const MAX_PARKED_SCAN = 50;
+
+/**
+ * Re-enqueue a full ingest for diff rows parked because their executor was lost
+ * (see the module comment). Per row, after PARKED_RECOVERY_WAIT_MS since the
+ * park or the last try:
+ *  - a queued/running full job for the repo, or a full job done after the row
+ *    was created, already covers it: defer, spend no try;
+ *  - otherwise CAS-bump the row's attempts (claims the try against concurrent
+ *    sweepers), then insert a full job at HEAD (sha NULL: it contains the lost
+ *    merge, and never collides with the per-sha idempotency index). The insert
+ *    still yields to the active-full index if a job appeared in between.
+ * After MAX_PARKED_RECOVERY_ATTEMPTS tries the row stays a plain error.
+ */
+export async function sweepParkedLostDiffs(
+  opts: { workspaceId?: string; now: Date },
+  out: ReclaimSummary,
+): Promise<void> {
+  const now = opts.now;
+  const filters = [
+    eq(knowledgeIngestJobs.status, 'error'),
+    eq(knowledgeIngestJobs.scope, 'diff'),
+    gt(knowledgeIngestJobs.finishedAt, new Date(now.getTime() - PARKED_RECOVERY_LOOKBACK_MS)),
+  ];
+  if (opts.workspaceId) filters.push(eq(knowledgeIngestJobs.workspaceId, opts.workspaceId));
+
+  const rows = (await db
+    .select()
+    .from(knowledgeIngestJobs)
+    .where(and(...filters))
+    .orderBy(asc(knowledgeIngestJobs.finishedAt))
+    .limit(MAX_PARKED_SCAN)) as JobRow[];
+
+  for (const job of rows) {
+    // Text and attempt filters in JS: the error prefix is not indexed, and the
+    // decision stays the same one the health panel makes.
+    if (parkedRecoveryState(job) !== 'pending') continue;
+    const lastTry = job.heartbeatAt ?? job.finishedAt;
+    if (lastTry && now.getTime() - lastTry.getTime() < PARKED_RECOVERY_WAIT_MS) continue;
+
+    const covering = await db
+      .select({ id: knowledgeIngestJobs.id })
+      .from(knowledgeIngestJobs)
+      .where(
+        and(
+          eq(knowledgeIngestJobs.workspaceId, job.workspaceId),
+          eq(knowledgeIngestJobs.repo, job.repo),
+          eq(knowledgeIngestJobs.scope, 'full'),
+          or(
+            inArray(knowledgeIngestJobs.status, ['queued', 'running']),
+            and(
+              eq(knowledgeIngestJobs.status, 'done'),
+              gt(knowledgeIngestJobs.createdAt, job.createdAt),
+            ),
+          ),
+        ),
+      )
+      .orderBy(asc(knowledgeIngestJobs.createdAt))
+      .limit(1);
+    if (covering.length > 0) {
+      out.recoveryDeferred.push(job.id);
+      continue;
+    }
+
+    const attempts = job.attempts ?? 0;
+    const claimed = await db
+      .update(knowledgeIngestJobs)
+      .set({ attempts: attempts + 1, heartbeatAt: now })
+      .where(
+        and(
+          eq(knowledgeIngestJobs.id, job.id),
+          eq(knowledgeIngestJobs.status, 'error'),
+          eq(knowledgeIngestJobs.attempts, attempts),
+        ),
+      )
+      .returning({ id: knowledgeIngestJobs.id });
+    if (claimed.length === 0) {
+      out.raceLost++;
+      continue;
+    }
+
+    const inserted = await db
+      .insert(knowledgeIngestJobs)
+      .values({
+        workspaceId: job.workspaceId,
+        repo: job.repo,
+        trigger: 'backfill',
+        sha: null,
+        prNumber: job.prNumber,
+        scope: 'full',
+        status: 'queued',
+      })
+      .onConflictDoNothing()
+      .returning({ id: knowledgeIngestJobs.id });
+    if (inserted.length > 0) out.recovered.push(job.id);
+    else out.recoveryDeferred.push(job.id);
   }
 }
 
@@ -284,14 +422,17 @@ export async function reclaimStaleIngestJobs(opts?: {
       if (verdict === 'live' || verdict === 'terminal') continue;
       await applyReclaim(job, verdict, now, out);
     }
+
+    await sweepParkedLostDiffs({ workspaceId: opts?.workspaceId, now }, out);
   } catch (err) {
     console.error('[knowledge-ingest] reclaim pass failed (non-fatal):', err);
   }
 
-  if (out.requeued.length || out.parked.length || out.escalated.length) {
+  if (out.requeued.length || out.parked.length || out.escalated.length || out.recovered.length) {
     console.log(
       `[knowledge-ingest] reclaim: scanned=${out.scanned} requeued=${out.requeued.length} ` +
-      `parked=${out.parked.length} escalated=${out.escalated.length} raceLost=${out.raceLost}`,
+      `parked=${out.parked.length} escalated=${out.escalated.length} ` +
+      `recovered=${out.recovered.length} raceLost=${out.raceLost}`,
     );
   }
   return out;

@@ -12,6 +12,11 @@ let candidateRows: Row[] = [];
 let updateCalls: Array<{ set: Row }> = [];
 let updateResults: Row[][] = [];
 let insertCalls: Array<{ values: Row }> = [];
+// Per-call select results, in call order; once drained every select returns
+// candidateRows. Lets a test feed the reclaim scan and the parked-diff sweep
+// different rows.
+let selectQueue: Row[][] = [];
+let insertResults: Row[][] = [];
 
 mock.module('@buildd/core/db', () => ({
   db: {
@@ -19,7 +24,7 @@ mock.module('@buildd/core/db', () => ({
       from: () => ({
         where: () => ({
           orderBy: () => ({
-            limit: () => Promise.resolve(candidateRows),
+            limit: () => Promise.resolve(selectQueue.length ? selectQueue.shift()! : candidateRows),
           }),
         }),
       }),
@@ -40,7 +45,7 @@ mock.module('@buildd/core/db', () => ({
         insertCalls.push({ values });
         return {
           onConflictDoNothing: () => ({
-            returning: () => Promise.resolve([{ id: 'full-recovery-1' }]),
+            returning: () => Promise.resolve(insertResults.shift() ?? [{ id: 'full-recovery-1' }]),
           }),
         };
       },
@@ -58,6 +63,10 @@ import {
   QUEUED_DIFF_STALL_MS,
   QUEUED_FULL_STALL_MS,
 } from './knowledge-ingest-lease';
+import {
+  PARKED_RECOVERY_WAIT_MS,
+  MAX_PARKED_RECOVERY_ATTEMPTS,
+} from '@buildd/core/knowledge-store/ingest-recovery';
 
 const NOW = new Date('2026-08-31T12:00:00.000Z');
 const ago = (ms: number) => new Date(NOW.getTime() - ms);
@@ -87,6 +96,8 @@ beforeEach(() => {
   updateCalls = [];
   updateResults = [];
   insertCalls = [];
+  selectQueue = [];
+  insertResults = [];
 });
 
 // ── classifyIngestJobLiveness (pure) ─────────────────────────────────────────
@@ -322,5 +333,127 @@ describe('recoverBlockedDiffJob', () => {
       NOW,
     );
     expect(id).toBeNull();
+  });
+});
+
+// ── parked lost-diff recovery sweep ──────────────────────────────────────────
+// Before: a parked diff row was terminal and the reclaim scan only reads
+// queued/running, so when the park-time full-recovery insert hit the active
+// full slot (onConflictDoNothing) nothing ever came back to it — only a GitHub
+// redelivery could. The sweep re-enqueues a full ingest after a bounded wait.
+describe('parked lost-diff recovery sweep', () => {
+  function parked(overrides: Row = {}): any {
+    return job({
+      id: 'parked-diff',
+      scope: 'diff',
+      status: 'error',
+      trigger: 'pr_merged',
+      prNumber: 42,
+      error: 'diff ingest job was never executed (webhook background run lost) — parked; a full ingest will recover it',
+      attempts: 0,
+      leaseOwner: null,
+      leaseExpiresAt: null,
+      createdAt: ago(PARKED_RECOVERY_WAIT_MS * 3),
+      finishedAt: ago(PARKED_RECOVERY_WAIT_MS * 2),
+      heartbeatAt: ago(PARKED_RECOVERY_WAIT_MS * 2),
+      ...overrides,
+    });
+  }
+
+  it('re-enqueues a full ingest at HEAD once the wait has passed and no full job covers the repo', async () => {
+    selectQueue = [[], [parked()], []]; // reclaim scan, parked rows, covering full jobs
+    const res = await reclaimStaleIngestJobs({ now: NOW });
+    expect(res.recovered).toEqual(['parked-diff']);
+    // The try is claimed on the parked row first (CAS), counting toward the cap.
+    expect(updateCalls.length).toBe(1);
+    expect(updateCalls[0].set.attempts).toBe(1);
+    expect(updateCalls[0].set.heartbeatAt).toEqual(NOW);
+    expect(updateCalls[0].set.status).toBeUndefined();
+    expect(insertCalls.length).toBe(1);
+    expect(insertCalls[0].values).toMatchObject({
+      workspaceId: 'ws-1',
+      repo: 'test-org/test-repo',
+      scope: 'full',
+      status: 'queued',
+      trigger: 'backfill',
+      // HEAD, not the merge sha: contains the lost merge, and never collides
+      // with the (workspace, sha, scope) idempotency index.
+      sha: null,
+    });
+  });
+
+  it('also recovers a diff parked by lease exhaustion', async () => {
+    selectQueue = [[], [parked({ error: 'ingest lease expired 3x without completion (last owner: none)' })], []];
+    const res = await reclaimStaleIngestJobs({ now: NOW });
+    expect(res.recovered).toEqual(['parked-diff']);
+  });
+
+  it('waits out the bounded window after the park (or the last try)', async () => {
+    selectQueue = [[], [parked({ heartbeatAt: ago(PARKED_RECOVERY_WAIT_MS - 1000) })]];
+    const res = await reclaimStaleIngestJobs({ now: NOW });
+    expect(res.recovered).toEqual([]);
+    expect(updateCalls.length).toBe(0);
+    expect(insertCalls.length).toBe(0);
+  });
+
+  it('defers, without spending a try, while a full job for the repo is queued or running', async () => {
+    selectQueue = [[], [parked()], [job({ id: 'active-full', scope: 'full', status: 'running' })]];
+    const res = await reclaimStaleIngestJobs({ now: NOW });
+    expect(res.recovered).toEqual([]);
+    expect(res.recoveryDeferred).toEqual(['parked-diff']);
+    expect(updateCalls.length).toBe(0);
+    expect(insertCalls.length).toBe(0);
+  });
+
+  it('stops at the retry cap', async () => {
+    selectQueue = [[], [parked({ attempts: MAX_PARKED_RECOVERY_ATTEMPTS })]];
+    const res = await reclaimStaleIngestJobs({ now: NOW });
+    expect(res.recovered).toEqual([]);
+    expect(updateCalls.length).toBe(0);
+    expect(insertCalls.length).toBe(0);
+  });
+
+  it('ignores ordinary error rows and full-scope rows', async () => {
+    selectQueue = [[], [
+      parked({ id: 'plain-error', error: 'embedding failed' }),
+      parked({ id: 'full-error', scope: 'full' }),
+      parked({ id: 'skipped', error: 'ingest_disabled' }),
+    ]];
+    const res = await reclaimStaleIngestJobs({ now: NOW });
+    expect(res.recovered).toEqual([]);
+    expect(insertCalls.length).toBe(0);
+  });
+
+  it('does not enqueue when another sweeper claimed the try first', async () => {
+    selectQueue = [[], [parked()], []];
+    updateResults = [[]];
+    const res = await reclaimStaleIngestJobs({ now: NOW });
+    expect(res.recovered).toEqual([]);
+    expect(res.raceLost).toBe(1);
+    expect(insertCalls.length).toBe(0);
+  });
+
+  it('counts an insert that lost the active-full race as deferred', async () => {
+    selectQueue = [[], [parked()], []];
+    insertResults = [[]];
+    const res = await reclaimStaleIngestJobs({ now: NOW });
+    expect(res.recovered).toEqual([]);
+    expect(res.recoveryDeferred).toEqual(['parked-diff']);
+  });
+
+  it('parking a lost diff resets attempts so they count recovery tries, and says what happens next', async () => {
+    candidateRows = [
+      job({ id: 'lost-diff', scope: 'diff', status: 'queued', attempts: 2, startedAt: null, heartbeatAt: null, createdAt: ago(QUEUED_DIFF_STALL_MS + 1000) }),
+    ];
+    selectQueue = [candidateRows, []];
+    await reclaimStaleIngestJobs({ now: NOW });
+    const parkSet = updateCalls[0].set;
+    expect(parkSet.status).toBe('error');
+    expect(parkSet.attempts).toBe(0);
+    expect(parkSet.heartbeatAt).toEqual(NOW);
+    expect(String(parkSet.error)).toStartWith('diff ingest job was never executed');
+    // It no longer claims an escalation that may have collided with the active slot,
+    // nor tells the reader to wait on a redelivery.
+    expect(String(parkSet.error)).not.toContain('redelivery');
   });
 });

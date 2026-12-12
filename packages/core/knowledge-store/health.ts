@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import type { Corpus } from './types';
+import { parkedRecoveryState, type ParkedRecoveryState } from './ingest-recovery';
 
 /**
  * Workspace Knowledge Management v2 §6.3 — read-only knowledge health.
@@ -62,6 +63,13 @@ export interface LastIngestJob {
   finishedAt: Date | null;
   createdAt: Date | null;
   error: string | null;
+  /**
+   * Set on a diff job parked because its executor was lost (status stays the
+   * stored `error`). `pending`: the reclaim sweep will re-enqueue a full ingest
+   * on its own, so this is not a failure to act on. `exhausted`: it stopped
+   * trying; re-enqueue by hand. null for every other job.
+   */
+  recovery: ParkedRecoveryState | null;
 }
 
 export interface KnowledgeHealth {
@@ -165,7 +173,7 @@ export async function getKnowledgeHealth(
   // 2. Latest ingest job per repo for this workspace.
   const jobsRes = await db.execute(sql`
     SELECT DISTINCT ON (repo)
-      repo, sha, status, scope, trigger, pr_number, finished_at, created_at, error
+      repo, sha, status, scope, trigger, pr_number, finished_at, created_at, error, attempts
     FROM knowledge_ingest_jobs
     WHERE workspace_id = ${workspaceId}
     ORDER BY repo, created_at DESC
@@ -182,6 +190,12 @@ export async function getKnowledgeHealth(
       finishedAt: toDate(r.finished_at),
       createdAt: toDate(r.created_at),
       error: r.error ? String(r.error) : null,
+      recovery: parkedRecoveryState({
+        status: String(r.status),
+        scope: String(r.scope),
+        error: r.error ? String(r.error) : null,
+        attempts: r.attempts == null ? 0 : toNum(r.attempts),
+      }),
     }))
     // Most recently created repo-job first for display.
     .sort((a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0));

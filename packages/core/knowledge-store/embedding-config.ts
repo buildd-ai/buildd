@@ -51,6 +51,12 @@ export interface EmbeddingConfig {
   maxBatch: number | null;
   /** Where the config came from. `secret`: a deprecated `embedding_endpoint` row. */
   source: 'env' | 'secret' | 'team';
+  /**
+   * `team` only: the provider the team picked (`openrouter`, `openai`...).
+   * `provider` says how the embedder calls it (`openai_compat`); this says
+   * whose it is, for the knowledge-health report.
+   */
+  pick?: EmbeddingChoice['provider'] | null;
   /** A team pick's provider (`openrouter`, `openai`, `litellm`), recorded on usage rows. Absent: env or a legacy secret. */
   vendor?: EmbeddingCredentialProvider | null;
   /** The team's pick cannot be used (no key, no runner): why. The namespace runs lexical-only. */
@@ -281,12 +287,13 @@ async function teamConfig(
   resolveCredential: NonNullable<ResolveEmbeddingConfigDeps['resolveCredential']>,
   loadPick: NonNullable<ResolveEmbeddingConfigDeps['loadLocalRunnerPick']>,
 ): Promise<EmbeddingConfig> {
-  if (choice.provider === 'voyage') return voyageConfig('team');
-  if (choice.provider === 'local_runner') return localRunnerConfig(choice.model!, setting, loadPick);
+  if (choice.provider === 'voyage') return { ...voyageConfig('team'), pick: 'voyage' };
+  if (choice.provider === 'local_runner') return { ...(await localRunnerConfig(choice.model!, setting, loadPick)), pick: 'local_runner' };
   const provider = choice.provider;
   const base: EmbeddingConfig = {
     provider: 'openai_compat', baseUrl: null, model: choice.model, apiKey: null, queryPrefix: '', docPrefix: '',
     matryoshka: false, pricePerMTokens: null, unmetered: false, timeoutMs: null, maxBatch: null, source: 'team', unavailable: null,
+    pick: provider,
     vendor: provider,
   };
   let cred: EmbeddingCredential | null = null;
