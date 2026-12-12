@@ -110,7 +110,7 @@ describe('mcpStatusLines', () => {
     writeMcp(folder, { buildd: { type: 'http', url: projectUrl, headers: { Authorization: 'Bearer ${BUILDD_API_KEY}' } } });
     writeFileSync(join(home, '.claude.json'), JSON.stringify({ projects: { [folder]: {} } }));
     const lines = mcpStatusLines(home, { BUILDD_HOME: join(home, '.buildd') }, 'linux');
-    const row = lines.find(l => l.includes(folder));
+    const row = lines.find(l => l.includes(folder.replace(/\\/g, '/')));
     expect(row).toBeDefined();
     expect(row).toContain('BUILDD_API_KEY');
     expect(row).toContain('buildd install --global');
@@ -121,7 +121,7 @@ describe('mcpStatusLines', () => {
     const folder = tmp();
     writeMcp(folder, { buildd: { type: 'http', url: projectUrl, headers: { Authorization: 'Bearer ${BUILDD_API_KEY}' } } });
     writeFileSync(join(home, '.claude.json'), JSON.stringify({ projects: { [folder]: { mcpServers: { buildd: keyEntry } } } }));
-    const row = mcpStatusLines(home, { BUILDD_HOME: join(home, '.buildd') }, 'linux').find(l => l.includes(folder));
+    const row = mcpStatusLines(home, { BUILDD_HOME: join(home, '.buildd') }, 'linux').find(l => l.includes(folder.replace(/\\/g, '/')));
     expect(row).toContain('key');
     expect(row).not.toContain('BUILDD_API_KEY');
   });
