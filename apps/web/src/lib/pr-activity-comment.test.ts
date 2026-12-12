@@ -143,6 +143,25 @@ describe('status derivation — queued is never shown as working', () => {
 
   // The fix task completed but the comment kept a spinner on "Fixing" while
   // nothing ran, and the red CI on its push never showed up.
+  // A fix that ended with the PR head where it started pushed nothing. It never
+  // reads "finished · waiting for checks": no check will run on an unmoved head.
+  it('a fix that made no change says so, with the agent summary, and never waits for checks', () => {
+    const noChange = { kind: 'fix_no_change' as const, iteration: 1, maxIterations: 3, note: 'Salvaged the prior commit.', taskUrl: TASK, at: at(20) };
+    const body = renderPrActivityComment([reviewing, queued, fixing, noChange]);
+    expect(headerOf(body)).toContain('**Fix 1 of 3 made no change**');
+    expect(body).not.toContain('finished');
+    expect(headerOf(body)).not.toContain('waiting for checks');
+    expect(body).toContain('Salvaged the prior commit.');
+    expect(body).not.toContain(SPINNER_PATH);
+
+    const requeued = renderPrActivityComment([
+      reviewing, queued, fixing, noChange,
+      { kind: 'review_changes_requested', iteration: 2, maxIterations: 3, at: at(21) },
+    ]);
+    expect(requeued).toContain('Fix 1 of 3 made no change');
+    expect(headerOf(requeued)).toContain('Fix 2 of 3 queued');
+  });
+
   it('a finished fix stops saying Fixing, and a red CI after it takes over', () => {
     const ended = { kind: 'fix_ended' as const, iteration: 1, maxIterations: 3, taskUrl: TASK, at: at(20) };
     const afterEnd = renderPrActivityComment([reviewing, queued, fixing, pushed, ended]);
@@ -681,7 +700,7 @@ describe('state words come from the terms catalog', () => {
   const KINDS = [
     'review_queued', 'reviewing', 'review_approved', 'review_approved_awaiting_human', 'review_changes_requested',
     'review_escalated', 'review_failed', 'lede_corrected', 'copy_review', 'human_review_required', 'ci_fixing',
-    'migration_collision_fixing', 'ci_exhausted', 'fix_started', 'fix_ended', 'fix_superseded_by_approval', 'changes_pushed',
+    'migration_collision_fixing', 'ci_exhausted', 'fix_started', 'fix_ended', 'fix_no_change', 'fix_superseded_by_approval', 'changes_pushed',
     'review_superseded_by_merge', 'work_superseded', 'human_applied_recommendation', 'human_override_merge', 'merged', 'closed_unmerged',
     'push_pending', 'push_undeliverable', 'composition_verified', 'composition_delta_approved', 'blocked_on_trunk', 'trunk_recovered',
   ] as const;

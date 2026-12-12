@@ -73,6 +73,7 @@ export type PrActivityKind =
   | 'ci_exhausted'
   | 'fix_started'
   | 'fix_ended'
+  | 'fix_no_change'
   | 'fix_superseded_by_approval'
   | 'changes_pushed'
   | 'review_superseded_by_merge'
@@ -264,6 +265,13 @@ function present(e: NormalizedEntry, story: Story): Rendered {
         // The row appends `detail` itself; the header does not, so name it there.
         ? { tone: 'waiting', label: `${fix} ended`, headline: `${fix} ended · ${e.detail}` }
         : { tone: 'waiting', label: `${fix} finished`, status: 'waiting for checks' };
+    }
+    case 'fix_no_change': {
+      // The fix task completed with the PR head where it started: it pushed
+      // nothing, so no check will run. `note` carries the agent's own summary.
+      // What follows (the next fix queued, or a person) is its own entry.
+      const fix = capitalize(fixText(hasIteration(e) ? e : story.fix));
+      return { tone: 'waiting', label: `${fix} made no change`, noteLabel: 'Agent summary' };
     }
     case 'changes_pushed': {
       const sha = e.sha ? `\`${e.sha}\`` : null;
@@ -572,7 +580,7 @@ const KNOWN_KINDS: ReadonlySet<string> = new Set<PrActivityKind>([
   'review_queued', 'reviewing', 'review_approved', 'review_approved_awaiting_human', 'review_changes_requested',
   'review_escalated', 'review_failed', 'lede_corrected', 'copy_review', 'human_review_required', 'ci_fixing',
   'migration_collision_fixing',
-  'ci_exhausted', 'fix_started', 'fix_ended', 'fix_superseded_by_approval', 'changes_pushed',
+  'ci_exhausted', 'fix_started', 'fix_ended', 'fix_no_change', 'fix_superseded_by_approval', 'changes_pushed',
   'review_superseded_by_merge', 'work_superseded',
   'human_applied_recommendation', 'human_override_merge', 'fix_pr_opened', 'release_amended', 'merged', 'closed_unmerged',
   'push_pending', 'push_undeliverable', 'composition_verified', 'composition_delta_approved', 'blocked_on_trunk', 'trunk_recovered',

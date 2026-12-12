@@ -36,6 +36,7 @@ deciding whether to step in, so every rule below comes down to two things:
 | worker claimed the fix | `fix_started` | Fixing · fix N of M | spinner |
 | fix pushed | `changes_pushed` | ○ Pushed `abc1234` · waiting on checks | none |
 | fix task finished | `fix_ended` | ○ Fix N of M finished · waiting on checks (or `ended · failed`) | none |
+| fix task finished, PR head where it started (legacy) | `fix_no_change` | ○ Fix N of M made no change (agent summary in a note; the next fix or escalation follows as its own row) | none |
 | approved, auto-merge pending | `review_approved` | ✓ Approved · merging once checks pass | none |
 | approved, human merges | `review_approved_awaiting_human` | ✓ Approved · ready to merge | none |
 | needs a human | `review_escalated`, `review_failed`, `human_review_required`, `ci_exhausted` | ⚑ … · needs a human | none |
@@ -106,6 +107,7 @@ Use these words and no synonyms. They match the dashboard (`CondensedTimeline`,
 `PrStatusLine`): lowercase after the first word, `·` as the only separator.
 
 review queued · re-review queued · reviewing · re-reviewing · changes requested · queued · fixing · finished ·
+made no change ·
 ended · pushed ·
 waiting for an agent · waiting on checks · approved · ready to merge ·
 needs a human · merged · closed without merging

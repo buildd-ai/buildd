@@ -148,7 +148,13 @@ export async function persistTaskEvidence(
 
     const patch: Record<string, unknown> = {};
     if (built.evidence) patch.evidence = built.evidence;
-    if (built.mismatch.length > 0) patch.mismatch = built.mismatch;
+    if (built.mismatch.length > 0) {
+      // The completion route marks a fix that pushed nothing (lib/fix-no-change.ts); keep that mark.
+      const kept = Array.isArray(result.mismatch)
+        ? (result.mismatch as TaskMismatch[]).filter(m => m?.kind === 'fix_head_unchanged' && !built.mismatch.some(b => b.kind === m.kind))
+        : [];
+      patch.mismatch = [...built.mismatch, ...kept];
+    }
 
     await db
       .update(tasks)
