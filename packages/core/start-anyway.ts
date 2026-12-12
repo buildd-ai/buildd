@@ -294,7 +294,7 @@ export function startAnywayPhase(i: {
     };
   }
   if (!i.claimed) return { phase: 'requested', label: 'Start requested, waiting for a runner', taskStatus: 'pending' };
-  return { phase: 'assessing', label: 'Assessing what can start', taskStatus: 'in_progress' };
+  return { phase: 'assessing', label: 'Task running', taskStatus: 'in_progress' };
 }
 
 // ── Queue rows (Health › Queue R-20, AC-13) ─────────────────────────────────

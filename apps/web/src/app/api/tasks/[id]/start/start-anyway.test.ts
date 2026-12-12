@@ -233,8 +233,9 @@ describe('POST /api/tasks/[id]/start: Start anyway past a declared dependency', 
     expect(body.notForceable ?? []).toEqual([]);
     expect(JSON.stringify(body.force)).toContain('up-1');
     expect(body.error).not.toMatch(/can't be forced/i);
-    // The control explains that the agent assesses what can proceed.
-    expect(JSON.stringify(body.force).toLowerCase()).toContain('assess');
+    // The control says what happens to the task, not that an agent assesses.
+    expect(JSON.stringify(body.force)).toContain('it starts now and the work that can proceed goes ahead');
+    expect(JSON.stringify(body.force).toLowerCase()).not.toContain('assess');
   });
 
   it('R-2: Start anyway durably records one request naming person, observed edges and digest, and wakes a runner; it never claims', async () => {
