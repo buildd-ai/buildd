@@ -32,7 +32,9 @@ describe('Start anyway: waiting reasons', () => {
     const dialog = forceDialog([declared('up-1')]);
     expect(dialog.checklist.map(c => c.kind)).toEqual(['dep_declared']);
     expect(JSON.stringify(dialog)).toContain('task up-1');
-    expect(JSON.stringify(dialog).toLowerCase()).toContain('assess');
+    // It says what happens to the task (R-1), not that an agent assesses.
+    expect(JSON.stringify(dialog)).toContain('it starts now and the work that can proceed goes ahead');
+    expect(JSON.stringify(dialog).toLowerCase()).not.toContain('assess');
   });
 
   it('R-3: the declared dependency stays a hard intentional wait for automatic scheduling', () => {

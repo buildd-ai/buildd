@@ -2,7 +2,8 @@
  * Start anyway on the shared task action (spec 36df686b R-1, R-12; Health Queue
  * R-20 / AC-13: the same action on the task page, sheet and Queue). A task held
  * only by a declared dependency is not a dead end: the control names the
- * prerequisite, says the agent assesses what can proceed, posts the confirmed
+ * prerequisite, says it starts now and the work that can proceed goes ahead,
+ * posts the confirmed
  * digest with the blockers the person saw, and then says the request is
  * accepted: never that the task is running.
  */
@@ -94,7 +95,8 @@ describe('TaskActionZone: Start anyway', () => {
     const confirm = q('[data-testid="task-force-confirm"]')!;
     expect(confirm.textContent).toContain('Start “Add the API” anyway?');
     expect(confirm.textContent).toContain('Build the schema');
-    expect(confirm.textContent?.toLowerCase()).toContain('assesses');
+    expect(confirm.textContent).toContain('it starts now and the work that can proceed goes ahead');
+    expect(confirm.textContent?.toLowerCase()).not.toContain('assess');
     expect(q('[data-action="force_start"]')!.textContent).toBe('Start anyway');
     expect(container.textContent).not.toMatch(/can.t be forced/i);
     expect(confirm.textContent).toContain('Still enforced:');
@@ -117,6 +119,7 @@ describe('TaskActionZone: Start anyway', () => {
     const status = q('[data-testid="task-start-status"]')!;
     expect(status.textContent).toContain('Start anyway requested');
     expect(status.textContent).not.toMatch(/running|Force start/i);
+    expect(status.textContent?.toLowerCase()).not.toContain('assess');
   });
 
   it('a real restriction beside the dependency names its fix and offers no start', async () => {
@@ -141,7 +144,7 @@ describe('TaskActionZone: Start anyway', () => {
 
   it('an assessing task shows no generic Blocked box', async () => {
     hold = [];
-    startAnywayState = { phase: 'assessing', label: 'Assessing what can proceed', executing: true, taskStatus: 'in_progress' };
+    startAnywayState = { phase: 'assessing', label: 'Task running', executing: true, taskStatus: 'in_progress' };
     await render({ isBlocked: true, blockedByCount: 1 });
     expect(q('[data-testid="task-start-anyway-status"]')).not.toBeNull();
     expect(q('[data-testid="task-blocked"]')).toBeNull();
