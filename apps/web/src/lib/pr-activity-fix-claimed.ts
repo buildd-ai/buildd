@@ -176,7 +176,7 @@ export async function announceFixEnded(
 /**
  * A queued fix no runner has claimed past the threshold: the PR comment says it
  * waits for a runner, and since when. Written once per task by the maintenance
- * sweep (`app/api/cron/maintenance/fix-waiting-runner.ts`); the claim's
+ * sweep (`lib/pr-activity-fix-waiting-sweep.ts`); the claim's
  * `fix_started` takes the header back.
  */
 export async function announceFixWaitingForRunner(task: ClaimedTaskShape, since: Date): Promise<void> {

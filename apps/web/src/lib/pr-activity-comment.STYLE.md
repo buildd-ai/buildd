@@ -108,7 +108,7 @@ Rules:
   header has it whole.
 - **A fix nobody has claimed says it waits for a runner.** Past 15 minutes
   unclaimed, the maintenance sweep appends `fix_waiting_runner` once per task
-  (`app/api/cron/maintenance/fix-waiting-runner.ts`). Its header carries the
+  (`lib/pr-activity-fix-waiting-sweep.ts`). Its header carries the
   one other absolute time the comment shows, the time the fix was queued: a
   fixed instant, so it never goes stale.
 - **Name the task in the header when its title is known** — `Waiting for fix

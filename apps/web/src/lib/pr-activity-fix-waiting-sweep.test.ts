@@ -43,7 +43,7 @@ mock.module('@/lib/pr-activity-fix-claimed', () => ({
   announceFixWaitingForRunner: async (task: { id: string }, since: Date) => { announced.push({ id: task.id, since }); },
 }));
 
-const { isFixWaitingForRunner, sweepFixesWaitingForRunner, FIX_WAITING_THRESHOLD_MS, FIX_WAITING_ANNOUNCED_KEY } = await import('./fix-waiting-runner');
+const { isFixWaitingForRunner, sweepFixesWaitingForRunner, FIX_WAITING_THRESHOLD_MS, FIX_WAITING_ANNOUNCED_KEY } = await import('./pr-activity-fix-waiting-sweep');
 
 const NOW = new Date('2026-09-23T12:00:00.000Z');
 const ago = (ms: number) => new Date(NOW.getTime() - ms);

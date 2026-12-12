@@ -1,7 +1,7 @@
 import { db } from '@buildd/core/db';
 import { tasks } from '@buildd/core/db/schema';
 import { and, eq, isNull, lt, or, isNotNull, sql } from 'drizzle-orm';
-import { announceFixWaitingForRunner } from '@/lib/pr-activity-fix-claimed';
+import { announceFixWaitingForRunner } from './pr-activity-fix-claimed';
 
 /**
  * A CI or review fix that no runner has claimed says so on its PR.
