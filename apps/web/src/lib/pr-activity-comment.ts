@@ -85,6 +85,7 @@ export type PrActivityKind =
   | 'release_amended'
   | 'merged'
   | 'closed_unmerged'
+  | 'branch_matches_base'
   // Kernel-rendered kinds (docs/specs/workflow-state-kernel.md §12.1).
   | 'push_pending'
   | 'push_undeliverable'
@@ -383,6 +384,11 @@ function present(e: NormalizedEntry, story: Story, timezone: string = DEFAULT_TI
       return { tone: 'done', label: 'Merged' };
     case 'closed_unmerged':
       return { tone: 'ended', label: 'Closed without merging' };
+    case 'branch_matches_base':
+      // A push left the head with no diff against the base (GitHub then closes the PR).
+      // `detail` carries "PR closed by GitHub · last good head `abc1234`"; the restore
+      // command lives in the alert comment (lib/pr-activity-branch-matches-base.ts).
+      return { tone: 'human', label: 'Branch now matches its base', status: 'needs a human', noteLabel: 'Restore' };
     case 'push_pending':
       // A fix attempt ended but GitHub's head never moved: no review is owed yet.
       return { tone: 'waiting', label: `${capitalize(fixText(hasIteration(e) ? e : story.fix))} not on GitHub yet`, status: 'waiting for the push' };
@@ -670,6 +676,7 @@ const KNOWN_KINDS: ReadonlySet<string> = new Set<PrActivityKind>([
   'ci_exhausted', 'fix_started', 'fix_ended', 'fix_no_change', 'fix_waiting_runner', 'fix_superseded_by_approval', 'changes_pushed',
   'review_superseded_by_merge', 'work_superseded',
   'human_applied_recommendation', 'human_override_merge', 'fix_pr_opened', 'release_amended', 'merged', 'closed_unmerged',
+  'branch_matches_base',
   'push_pending', 'push_undeliverable', 'composition_verified', 'composition_delta_approved', 'blocked_on_trunk', 'trunk_recovered',
 ]);
 
