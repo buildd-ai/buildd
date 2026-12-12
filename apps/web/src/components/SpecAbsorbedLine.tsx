@@ -10,7 +10,7 @@ export default function SpecAbsorbedLine({ absorbs }: { absorbs: readonly Absorb
   if (!absorbs.length) return null;
   return (
     <p className="text-meta text-text-secondary [overflow-wrap:anywhere]" data-testid="spec-absorbed-line">
-      Also covers {absorbs.length === 1 ? 'a spec that waits' : `${absorbs.length} specs that wait`} on their own:{' '}
+      Also covers {absorbs.length === 1 ? 'a spec that waits on its own' : `${absorbs.length} specs that wait on their own`}:{' '}
       {absorbs.map((a, i) => (
         <span key={a.specId}>
           {i ? ', ' : ''}
