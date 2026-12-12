@@ -271,3 +271,43 @@ describe('voyage guard: openai_compat embedding endpoint', () => {
     expect(calls.traced[0]).toMatchObject({ provider: 'voyage', keySource: 'platform' });
   });
 });
+
+// Usage attribution: which provider's key paid, how many vectors came back, and
+// how much of the token count was estimated rather than reported.
+describe('voyage guard: usage detail', () => {
+  it('records a Voyage call as provider voyage, with vectors and no estimate', async () => {
+    const { guard, calls } = harness();
+    (await guard.admit(req()))!.settle(40, { vectors: 3, estimatedTokens: 0 });
+    await Promise.resolve();
+    expect(calls.settle[0]).toMatchObject({ embeddingProvider: 'voyage', vectors: 3, estimatedTokens: 0, tokens: 40 });
+  });
+
+  it("records an endpoint call under the team's picked provider", async () => {
+    const { guard, calls } = harness();
+    (await guard.admit(req({ provider: 'openai_compat', vendor: 'openrouter', model: 'openai/text-embedding-3-large' })))!
+      .settle(12, { vectors: 2, estimatedTokens: 12 });
+    await Promise.resolve();
+    expect(calls.settle[0]).toMatchObject({ embeddingProvider: 'openrouter', keySource: 'endpoint', vectors: 2, estimatedTokens: 12, tokens: 12 });
+  });
+
+  it('an endpoint with no picked provider (deployment env) records an empty provider', async () => {
+    const { guard, calls } = harness();
+    (await guard.admit(req({ provider: 'openai_compat' })))!.settle(5);
+    await Promise.resolve();
+    expect(calls.settle[0]).toMatchObject({ embeddingProvider: '', vectors: 0, estimatedTokens: 0 });
+  });
+
+  it('a local runner call is recorded as local_runner', async () => {
+    const { guard, calls } = harness();
+    (await guard.admit(req({ provider: 'local_runner', unmetered: true })))!.settle(5, { vectors: 1 });
+    await Promise.resolve();
+    expect(calls.settle[0]).toMatchObject({ embeddingProvider: 'local_runner', keySource: 'unmetered', vectors: 1 });
+  });
+
+  it('caps the estimated share at the settled tokens', async () => {
+    const { guard, calls } = harness();
+    (await guard.admit(req({ provider: 'openai_compat' })))!.settle(5, { vectors: 1, estimatedTokens: 50 });
+    await Promise.resolve();
+    expect(calls.settle[0]).toMatchObject({ tokens: 5, estimatedTokens: 5 });
+  });
+});
