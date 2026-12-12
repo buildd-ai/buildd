@@ -29,4 +29,10 @@ describe('scopeRefusalMessage', () => {
     expect(m).toContain('fresh branch');
     expect(m).toContain('scopeOverride');
   });
+  it('names the open PR the commits belong to when the branch was stacked on it', () => {
+    const m = scopeRefusalMessage([c('aaa1111', '2026-10-01T00:00:00Z')], 'dev', 'feat/b', 'All of these belong to open PR #10: the branch was cut from its head, not from origin/dev.');
+    expect(m).toContain('belong to open PR #10');
+    expect(m.indexOf('aaa1111')).toBeLessThan(m.indexOf('#10'));
+    expect(scopeRefusalMessage([c('aaa1111', '2026-10-01T00:00:00Z')], 'dev', 'feat/b')).not.toContain('belong to open PR');
+  });
 });

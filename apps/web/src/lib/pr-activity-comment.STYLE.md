@@ -53,6 +53,7 @@ deciding whether to step in, so every rule below comes down to two things:
 | the novel paths of a composed PR approved by a delta round (kernel) | `composition_delta_approved` | ✓ New changes approved · this review covered only the new paths | none |
 | base branch fails the same checks (kernel trunk breaker) | `blocked_on_trunk` | ○ Blocked on a red base branch · CI retries paused until the base is green | none |
 | base branch green again (kernel trunk breaker) | `trunk_recovered` | ✓ Base branch green again · resuming | none |
+| head branch carries another open PR's commits (aside, `lib/pr-stacked.ts`) | `stacked_on` | Stacked on #N (row only; note: rebase onto the base, or wait for #N to merge) | none |
 
 ## A kernel-owned PR: one state line
 

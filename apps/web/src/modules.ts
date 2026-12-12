@@ -1,4 +1,5 @@
 import { claimAreaClass } from '@buildd/core/orchestration-claim-learning-evidence';
+import { appendPrActivity } from '@/lib/pr-activity-comment';
 import type { FixNoChangeHooks } from '@/lib/fix-no-change-deps';
 import { CLAIM_HOLD_DECISION } from '@buildd/core/orchestration-claim-decision';
 import type { RunProgressReaders } from '@/lib/run-progress-read';
@@ -546,3 +547,10 @@ export const CLAIM_LEARNING_HOOKS: import('@/app/api/workers/claim/learning-hook
 /** Task filing reach refusal: optional schedules module observes repeated refusals. */
 export const TASK_REACH_REFUSAL = async (...args: Parameters<typeof import('@/lib/schedule-move').noteScheduleRefusal>) =>
   (await import('@/lib/schedule-move')).noteScheduleRefusal(...args);
+
+/**
+ * The reviews module's slot for a row on a PR's activity comment
+ * (lib/pr-activity-comment.ts). Core detectors that note a fact on the comment
+ * (lib/pr-stacked.ts `announceStackedPr`) are handed this instead of importing it.
+ */
+export const PR_ACTIVITY_APPEND = appendPrActivity;
