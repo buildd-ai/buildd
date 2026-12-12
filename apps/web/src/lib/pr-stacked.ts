@@ -247,14 +247,25 @@ export async function announceStackedPr(p: {
   baseRef: string | null;
   workspaceId?: string | null;
   api?: Api;
-  append?: (params: Parameters<typeof import('@/lib/pr-activity-comment').appendPrActivity>[0]) => Promise<unknown>;
+  /**
+   * Writes the row: the reviews module's `PR_ACTIVITY_APPEND` slot
+   * (apps/web/src/modules.ts), injected by the caller. Core does not import
+   * the activity comment; scripts/module-boundaries.test.ts holds that line.
+   */
+  append: (params: {
+    installationId: number;
+    repoFullName: string;
+    prNumber: number;
+    entry: PrActivityEntry;
+    oncePerKind?: boolean;
+    workspaceId?: string | null;
+  }) => Promise<unknown>;
 }): Promise<StackedOn[]> {
   const stacked = await detectStackedPrs(p);
   const entry = stackedActivityEntry(stacked, p.baseRef);
   if (!entry) return stacked;
   try {
-    const append = p.append ?? (await import('@/lib/pr-activity-comment')).appendPrActivity;
-    await append({
+    await p.append({
       installationId: p.installationId, repoFullName: p.repoFullName, prNumber: p.prNumber,
       entry, oncePerKind: true, workspaceId: p.workspaceId ?? null,
     });

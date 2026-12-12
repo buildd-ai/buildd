@@ -26,7 +26,7 @@ import { workerOwnsPr, workspaceRepoMatches, prUrlFor } from '@/lib/repo-scope';
 import { emit } from '@/lib/core-emit';
 import { emitHeldReleaseOutcome } from '@/lib/task-outcome-event';
 import { handleReleasePrCiSuccess, settleHeldReleasesOnClose } from '@/lib/held-pr-tasks';
-import { PR_OPENED_POLICY, maybeAutoReviewUnownedPr, republishPrHeads } from '@/modules';
+import { PR_ACTIVITY_APPEND, PR_OPENED_POLICY, maybeAutoReviewUnownedPr, republishPrHeads } from '@/modules';
 import { announceStackedPr } from '@/lib/pr-stacked';
 import type { PrOwnerFact } from '@/lib/core-events';
 import { maybePostWorkTrackerIssueUpdate, runMergedPrWork } from '@/lib/pr-merged-work';
@@ -1098,6 +1098,7 @@ async function handlePullRequestEvent(event: {
           headRef: pr.head.ref ?? null,
           baseRef: pr.base?.ref ?? null,
           workspaceId: openWorker.workspaceId,
+          append: PR_ACTIVITY_APPEND,
         });
       }
 
