@@ -22,6 +22,12 @@ export interface WorkerMessage {
   id: string;
   type: WorkerMessageType;
   fromTaskId: string;
+  /**
+   * The sending task's title, stamped at enqueue (see buildEnqueueContextSql)
+   * so a follow-up's activity row can name the sender. Absent on envelopes
+   * queued before it existed.
+   */
+  fromTaskTitle?: string;
   toTaskId?: string;
   fromWorkerId?: string | null;
   sentAt: string;
@@ -73,7 +79,9 @@ export function formatWorkerMessages(messages: WorkerMessage[]): string {
     seen.add(m.id);
     return true;
   }).map(m => {
-    const from = `from task ${m.fromTaskId}`;
+    // The title rides in the head as a JSON string so describeInjectedMessage
+    // can read it back whatever characters it holds.
+    const from = `from task ${m.fromTaskId}${m.fromTaskTitle ? ` ${JSON.stringify(m.fromTaskTitle)}` : ''}`;
     switch (m.type) {
       case 'path_released': {
         const paths = Array.isArray(m.body?.paths) ? (m.body.paths as string[]) : [];
@@ -120,18 +128,40 @@ export function formatWorkerMessages(messages: WorkerMessage[]): string {
 /** The marker every rendered worker→worker message starts with. */
 export const AGENT_MESSAGE_MARKER = '**AGENT MESSAGE**';
 
+const MAX_TITLE_IN_LABEL = 60;
+
+/** "Path released by …", "Question from …": the kind, then the sender. */
+function kindLabel(type: string, sender: string | null): string {
+  if (type === 'path_released') return sender ? `Path released by ${sender}` : 'Path released';
+  const kind = type.replace(/_/g, ' ');
+  const Kind = kind.charAt(0).toUpperCase() + kind.slice(1);
+  return sender ? `${Kind} from ${sender}` : Kind;
+}
+
 /**
  * Who an injected follow-up came from, for the activity label. Structural: a
- * message is an agent's only when it starts with the marker `formatWorkerMessages`
- * writes; anything else is attributed to a person as before. No sender is
- * inferred beyond what the envelope itself carries.
+ * message is another task's only when it starts with the marker
+ * `formatWorkerMessages` writes; anything else is attributed to a person as
+ * before. The label is the message's kind and the sending task's title
+ * (Mission History R-10); the short id stands in only on an older envelope
+ * that carries no title. No sender is inferred beyond the envelope.
  */
 export function describeInjectedMessage(text: string): { source: 'agent' | 'user'; label: string } {
   if (text.startsWith(AGENT_MESSAGE_MARKER)) {
-    const head = /^\*\*AGENT MESSAGE\*\* \(([a-z_]+)(?:, from task ([^,)\s]+))?/.exec(text);
-    if (!head) return { source: 'agent', label: 'Agent message' };
-    const kind = head[1].replace(/_/g, ' ');
-    return { source: 'agent', label: head[2] ? `Agent message: ${kind}, from task ${head[2].slice(0, 8)}` : `Agent message: ${kind}` };
+    const head = /^\*\*AGENT MESSAGE\*\* \(([a-z_]+)(?:, from task ([^,)\s"]+)(?: ("(?:[^"\\]|\\.)*"))?)?\)/.exec(text);
+    if (!head) return { source: 'agent', label: 'Message from another task' };
+    let title: string | null = null;
+    if (head[3]) {
+      try {
+        const parsed = JSON.parse(head[3]);
+        if (typeof parsed === 'string' && parsed.trim()) title = parsed.trim();
+      } catch {
+        // Unreadable title: fall back to the id below.
+      }
+    }
+    if (title && title.length > MAX_TITLE_IN_LABEL) title = `${title.slice(0, MAX_TITLE_IN_LABEL)}...`;
+    const sender = title ?? (head[2] ? `task ${head[2].slice(0, 8)}` : null);
+    return { source: 'agent', label: kindLabel(head[1], sender) };
   }
   return { source: 'user', label: text.length > 30 ? `User: ${text.slice(0, 30)}...` : `User: ${text}` };
 }

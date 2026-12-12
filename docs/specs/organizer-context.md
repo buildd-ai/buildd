@@ -140,7 +140,7 @@ dump on every pass.
    pr_lifecycle_status IS DISTINCT FROM 'merged'/'closed'`.
 4. **Parent initiative** — `initiatives.progressCache` + `kpiState` (no additional mission
    join; the cache holds the rollup).
-5. **Budget** — `teams.monthlyCostUsd / monthlyBudgetUsd` as a one-line percentage.
+5. **Budget** — the team's real spend this month (`getRealMonthSpendUsd`) / `monthlyBudgetUsd` as a one-line percentage.
 
 **Integration points**:
 - `buildMissionContext()` reads `templateContext.cause` (defaults to `mission_evaluate`)

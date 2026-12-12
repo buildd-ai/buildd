@@ -591,7 +591,7 @@ export default function TaskActionZone({
                   ? 'A runner picked it up.'
                   : start.forced
                     ? (start.forced.gates.includes('Declared dependency')
-                      ? 'The agent assesses what can proceed before building. The dependency stays in place.'
+                      ? 'It starts now and the work that can proceed goes ahead. The dependency stays in place.'
                       : `Skipping: ${start.forced.gates.join(', ')}. Starts next.`)
                     : start.status === 'queued'
                       ? 'No runner has responded. It’s next in the queue.'

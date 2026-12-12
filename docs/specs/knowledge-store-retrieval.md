@@ -233,6 +233,14 @@ results with `sourceUrl`, so agents can open the original source.
   `initiative` or `evidence` (`SENSITIVE_WITHHELD_CORPORA`).
 - Each result includes at least `content`, `sourceUrl` (may be null),
   `corpus` and `score`.
+- `recall` over `code` or `docs` (alone or in a fused scope array) collapses
+  hits per source file by default (`groupRecallResultsByFile`): each file keeps
+  its best-ranked chunk in its rank position, its other matching chunks are
+  noted with their line ranges, and the freed slots go to the next distinct
+  files. It over-fetches `min(limit * 4, 50)` candidates so `limit` distinct
+  files come back when they exist. Ranking is otherwise unchanged; hits that
+  are not file-backed pass through. `groupByFile: false` returns raw chunks
+  with the ungrouped fetch size.
 
 **Acceptance criteria**:
 - AC-13: WHEN `query_knowledge` is called with `query: "authentication"` and no
@@ -243,11 +251,16 @@ results with `sourceUrl`, so agents can open the original source.
   called THEN it answers with no results, not an error.
 - AC-21: GIVEN `corpus: "tasks"` (not in `CORPORA`) WHEN `query_knowledge` is
   called THEN it fails with the list of valid corpora.
+- AC-23: GIVEN the top-ranked code chunks come from one file WHEN `recall` is
+  called with `scope: "code"`, `limit: 3` THEN it returns three distinct files,
+  the first noting the file's other matching chunks.
+- AC-24: WHEN `recall` is called with `groupByFile: false` THEN chunks of the
+  same file are returned as separate results.
 
 **Code surface**:
 - MCP handler: `packages/core/mcp-tools.ts`: `handleMemoryAction()`
   `query_knowledge` branch, `parseCorpora()`, `knowledgeNamespace()`,
-  `CORPORA`
+  `CORPORA`, `handleRecallAction()`, `groupRecallResultsByFile()`
 - Store: `packages/core/knowledge-store/pg-vector-store.ts`: `query()`
 
 ---
@@ -306,3 +319,6 @@ one, plus the `rerank-2.5` reranker; `spec_compare` is worker-level, reads the
 caller's `docs` and `code` namespaces and has no namespace setting; the corpus
 list now matches `Corpus` and `CORPORA`. AC-1 to AC-17 keep their ids (AC-16
 is reversed to match the access change); AC-18 to AC-22 are new.
+
+2026-12-12: `recall` groups `code`/`docs` hits by source file by default, with
+a `groupByFile: false` opt-out (AC-23, AC-24).
