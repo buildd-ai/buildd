@@ -90,8 +90,8 @@ and classes.
   (`--radius-cell`, `--radius-pill`, `--radius-card`). There is no circle.
 - **No shadows.** Depth comes from the surface steps and hairlines, never an
   offset or a blur.
-- **Voice, UI and data have different type.** Newsreader is Buildd's voice,
-  Schibsted Grotesk is the UI and titles, JetBrains Mono is counts, IDs and
+- **Voice, UI and data have different type.** Newsreader is for long-form
+  explanatory text, Schibsted Grotesk is the UI and titles, JetBrains Mono is counts, IDs and
   lifecycle (§1.1).
 - **One accent.** Orange means action, a decision or live work. State hues
   mean state. Nothing coloured is decorative.
@@ -103,11 +103,11 @@ and classes.
 
 ### 1.1 Voice and fleet objects
 
-**The crux is the two materials, on every page.** Buildd speaks in a human
-voice; the fleet is made of plain, exact objects. This is a general
+**The crux is the two materials, on every page.** Explanatory text reads as
+prose; the fleet is made of plain, exact objects. This is a general
 composition rule, including Home, detail pages and chat.
 
-- **Voice:** when Buildd speaks to the user, use Newsreader (`.font-voice`).
+- **Voice:** long-form explanatory text uses Newsreader (`.font-voice`).
   This includes a page's headline sentence ("2 decisions need you."), its
   italic sub-line and agent messages. Use sentence case. A named page or
   object title is not voice; a sentence addressing the reader is.
@@ -117,7 +117,7 @@ composition rule, including Home, detail pages and chat.
   are JetBrains Mono (`font-mono`). An object is an L2 card or an L1 row, and
   an L3 decision when, and only when, it asks the user to decide.
 - **Orange:** reserve it for decisions and live work: a decision frame, a
-  needs-you count, a live indicator, the chat send control. Never a button
+  count of decisions waiting, a live indicator, the chat send control. Never a button
   fill and never a selected state. The primary action is ink (`.btn-primary`,
   `PrimaryAction`), on cards and decision cards alike. State labels
   use their state hue or ink, never orange: a mission label is ink, a stalled
@@ -202,7 +202,7 @@ the three below ink all resolve to `--sub` and are the floor for text.
 
 | Token | Night | Day | Tailwind | Use | Prototype |
 |---|---|---|---|---|---|
-| `--accent` / `--primary` | `#f4811f` | `#e07a2e` | `bg-accent`, `bg-primary` | The one accent fill: send, live, progress, needs-you. Never a button fill | `act-fill` |
+| `--accent` / `--primary` | `#f4811f` | `#e07a2e` | `bg-accent`, `bg-primary` | The one accent fill: send, live, progress, decisions waiting. Never a button fill | `act-fill` |
 | `--primary-hover` | `#d96e12` | `#c2611f` | `bg-primary-hover` | Accent fill hover | |
 | `--accent-soft` | `rgba(244,129,31,0.12)` | `#faeadb` | `bg-accent-soft` | Accent tint behind accent text | `act-tint` |
 | `--primary-subtle` | `rgba(244,129,31,0.10)` | `rgba(224,122,46,0.10)` | `bg-primary-subtle` | Faint accent fill | |
@@ -275,7 +275,7 @@ scale. Recurring values worth matching: card/inset padding `10px 12px`
 |---|---|---|
 | Schibsted Grotesk 400/500/600/700 | `--font-schibsted` (`--font-sans`, Tailwind `font-sans`, `font-display`) | Default UI, titles, object sentences |
 | JetBrains Mono 400/500/600 | `--font-jetbrains-mono` (`--font-mono`, Tailwind `font-mono`) | Counts, IDs, SHAs, durations, lifecycle |
-| Newsreader | `--font-newsreader` | Buildd speaking to the user on any page (`.font-voice`) |
+| Newsreader | `--font-newsreader` | Long-form explanatory text on any page (`.font-voice`) |
 | IBM Plex Sans, IBM Plex Mono | `--font-plex-sans`, `--font-ibm-plex-mono` | Retiring: loaded only for chat (`.font-convo`, `--kit-font-mono`) |
 | Outfit | `--font-outfit` | Loaded; long-form markdown |
 | Fraunces | `--font-fraunces` | Loaded; marketing only, never product UI |

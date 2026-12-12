@@ -1,0 +1,158 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "f4a2e43e-6e8d-497f-8642-042f8162aee5",
+  "prevIds": [
+    "7fcf8bab-1744-4123-9823-1bbccec3605d"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "voyage_usage_daily",
+        "embedding_provider"
+      ],
+      "writes": [
+        "s|col|public.voyage_usage_daily.embedding_provider",
+        "n|col|public.voyage_usage_daily.embedding_provider",
+        "e|col|public.voyage_usage_daily.embedding_provider"
+      ],
+      "reads": [
+        "n|tbl|public.voyage_usage_daily",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "voyage_usage_daily",
+        "vectors"
+      ],
+      "writes": [
+        "s|col|public.voyage_usage_daily.vectors",
+        "n|col|public.voyage_usage_daily.vectors",
+        "e|col|public.voyage_usage_daily.vectors"
+      ],
+      "reads": [
+        "n|tbl|public.voyage_usage_daily",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "voyage_usage_daily",
+        "estimated_tokens"
+      ],
+      "writes": [
+        "s|col|public.voyage_usage_daily.estimated_tokens",
+        "n|col|public.voyage_usage_daily.estimated_tokens",
+        "e|col|public.voyage_usage_daily.estimated_tokens"
+      ],
+      "reads": [
+        "n|tbl|public.voyage_usage_daily",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "alter_pk",
+      "statementTarget": [
+        "table",
+        "public",
+        "voyage_usage_daily"
+      ],
+      "writes": [
+        "s|pk|public.voyage_usage_daily"
+      ],
+      "reads": [
+        "n|tbl|public.voyage_usage_daily",
+        "n|sch|public",
+        "n|col|public.voyage_usage_daily.day",
+        "n|col|public.voyage_usage_daily.team_id",
+        "n|col|public.voyage_usage_daily.kind",
+        "n|col|public.voyage_usage_daily.model",
+        "n|col|public.voyage_usage_daily.corpus",
+        "n|col|public.voyage_usage_daily.caller",
+        "n|col|public.voyage_usage_daily.key_source",
+        "n|col|public.voyage_usage_daily.embedding_provider"
+      ],
+      "sharedWrites": [
+        "e|uniqueness|public.voyage_usage_daily.caller.corpus.day.key_source.kind.model.team_id"
+      ],
+      "sqlHash": "20c166d678fa8d05"
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "voyage_usage_daily",
+        "name": "embedding_provider",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "''",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "voyage_usage_daily",
+        "name": "vectors",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "voyage_usage_daily",
+        "name": "estimated_tokens",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "pks\u0000[\"public\",\"voyage_usage_daily\",\"voyage_usage_daily_pkey\"]",
+      "set": {
+        "columns": [
+          "day",
+          "team_id",
+          "kind",
+          "model",
+          "corpus",
+          "caller",
+          "key_source",
+          "embedding_provider"
+        ]
+      }
+    }
+  ]
+}

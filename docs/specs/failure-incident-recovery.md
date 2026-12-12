@@ -2,7 +2,7 @@
 title: Failure Incident Recovery
 status: active
 owner: max
-last_verified: 2026-10-16
+last_verified: 2026-12-12
 summary: A failure incident MUST carry one fresh, versioned recovery assessment that is re-checked before any repair, resolved only by a passing check, and shown identically on every surface.
 domain: tasks
 surfaces: [apps/web/src/lib/failure-incident-recovery.ts, apps/web/src/lib/failure-incident-recovery-path-overlap.ts, apps/web/src/lib/failure-incident-recovery-worker-infra.ts, apps/web/src/lib/task-recovery-hold.ts, apps/web/src/lib/task-cancellation.ts, packages/core/failure-classification.ts, apps/web/src/lib/failure-incident-store.ts, apps/web/src/lib/failure-incident-actions.ts]
@@ -794,7 +794,7 @@ repair records as `wait_machine` with the assessment's own sentence.
 - `packages/core/failure-classification.ts`: `classifyFailure`, `isInfrastructureClass` (§18.2)
 - `packages/core/auth-error-classifier.ts`: `classifyAuthErrorSeverity` (§18.2)
 - `apps/web/src/lib/worker-exit-taxonomy.ts`: `classifyReportedFailure` (`authFailure`), `isInfrastructureExit`, `consumesRetryAttempt` (§18.2)
-- `apps/web/src/lib/task-recovery-hold.ts`: `planCredentialHold`, `holdTaskForCredential`, `releaseCredentialHolds`, `resolveCredentialIdentity`, `taskRecoverySentence` (§18.3)
+- `apps/web/src/lib/task-recovery-hold.ts`: `planCredentialHold`, `holdTaskForCredential`, `releaseCredentialHolds`, `resolveCredentialIdentity`, `taskRecoverySentence`, `holdPassesAccount` (§18.3); `apps/web/src/lib/claim-candidate-where.ts`: the `startAt` gate's runner-login pass (§18.3)
 - `apps/web/src/lib/failure-incident-recovery-worker-infra.ts`: `evaluateWorkerInfra`, `dbObserveWorkerInfraRecovery`, `workerInfraRecoveryFamily` (§18.4)
 - `apps/web/src/lib/failure-pattern-sentinel.ts`: `WorkerInfraFact`, `workerInfraSignature` (§18.4); `apps/web/src/lib/failure-pattern-sweep.ts`: `countsTowardFailureRate` (§18.7)
 - `apps/web/src/lib/stale-workers.ts`: `resolveUnexecutedTask`, the shared bookkeeping-release arm of `resolveTasksOfReapedWorkers` (§18.3)
@@ -1139,6 +1139,17 @@ stale-worker reaper. They add no lifecycle writer of their own.
    - At the third failure the hold is `exhausted`. The floor becomes 7 days,
      and only a healthy credential or an operator releases the task. The task
      is still never `failed`.
+   - **A runner's own login holds back only that runner.** An `account:` key
+     is one machine's login, not the team's credential. The hold records
+     `failedAccountKeys`, the `account:` keys whose login failed during the
+     hold. The list carries across episodes until a release. Only those
+     accounts wait for the floor. Any other account may claim the task at once
+     (`holdPassesAccount`; in SQL, the claim's `startAt` gate in
+     `claim-candidate-where.ts`). The writer also wakes the task right away.
+     So a revoked login on one runner never leaves a task, a review for
+     example, waiting out the 7-day floor while other runners are healthy. The
+     list stops two broken logins from passing the task back and forth with no
+     floor. A `secret:` hold binds every claimant, as before.
    - There is one writer for the hold:
      `apps/web/src/lib/task-recovery-hold.ts` (`planCredentialHold`,
      `holdTaskForCredential`, `releaseCredentialHolds`).

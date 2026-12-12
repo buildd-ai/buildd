@@ -38,6 +38,8 @@ export interface OpenAICompatibleEmbedderOptions {
   matryoshka?: boolean;
   /** Free endpoint: attributed as `unmetered`, not `endpoint`. */
   unmetered?: boolean;
+  /** The team's picked provider (`openrouter`, `openai`, `litellm`), recorded on usage rows. Absent: an env endpoint. */
+  vendor?: string | null;
   /** One timeout for both input types; absent, the per-type defaults above. */
   timeoutMs?: number | null;
   maxBatch?: number | null;
@@ -94,12 +96,14 @@ export class OpenAICompatibleEmbedder implements Embedder {
   readonly model: string;
   readonly dimensions = STORE_DIMENSIONS;
   readonly provider = 'openai_compat' as const;
+  readonly vendor: string | null;
   private readonly url: string;
   private readonly opts: OpenAICompatibleEmbedderOptions;
 
   constructor(opts: OpenAICompatibleEmbedderOptions) {
     this.opts = opts;
     this.model = opts.model;
+    this.vendor = opts.vendor ?? null;
     this.url = `${opts.baseUrl.replace(/\/+$/, '')}/embeddings`;
   }
 
@@ -148,6 +152,7 @@ export class OpenAICompatibleEmbedder implements Embedder {
         estimatedTokens,
         provider: 'openai_compat',
         unmetered: !!this.opts.unmetered,
+        ...(this.vendor ? { vendor: this.vendor } : {}),
       });
     } catch (err) {
       console.warn('[embedding-endpoint] guard failed:', err);
@@ -155,7 +160,7 @@ export class OpenAICompatibleEmbedder implements Embedder {
     }
     if (!permit) return null;
 
-    const usage = { tokens: 0 };
+    const usage = { tokens: 0, estimatedTokens: 0, vectors: 0 };
     try {
       const out: number[][] = new Array(inputs.length);
       const plan = planEmbedRequests(
@@ -180,11 +185,15 @@ export class OpenAICompatibleEmbedder implements Embedder {
       }
       return null;
     } finally {
-      permit.settle(usage.tokens);
+      permit.settle(usage.tokens, { vectors: usage.vectors, estimatedTokens: usage.estimatedTokens });
     }
   }
 
-  private async request(texts: string[], inputType: EmbedInputType, usage: { tokens: number }): Promise<number[][]> {
+  private async request(
+    texts: string[],
+    inputType: EmbedInputType,
+    usage: { tokens: number; estimatedTokens: number; vectors: number },
+  ): Promise<number[][]> {
     const timeoutMs = this.opts.timeoutMs
       ?? (inputType === 'query' ? DEFAULT_QUERY_TIMEOUT_MS : DEFAULT_DOCUMENT_TIMEOUT_MS);
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -206,16 +215,23 @@ export class OpenAICompatibleEmbedder implements Embedder {
     }
     // Billed tokens where the server reports them; else the estimate, so a
     // metered endpoint that omits usage is not recorded as free.
+    // The request was billed whatever happens to its vectors next.
     const reported = data.usage?.total_tokens ?? data.usage?.prompt_tokens;
-    usage.tokens += typeof reported === 'number' && reported > 0
-      ? reported
-      : texts.reduce((s, t) => s + estimateEmbedTokens(t), 0);
+    if (typeof reported === 'number' && reported > 0) {
+      usage.tokens += reported;
+    } else {
+      const estimate = texts.reduce((s, t) => s + estimateEmbedTokens(t), 0);
+      usage.tokens += estimate;
+      usage.estimatedTokens += estimate;
+    }
     const ordered = rows.every(r => typeof r.index === 'number')
       ? [...rows].sort((a, b) => (a.index as number) - (b.index as number))
       : rows;
-    return ordered.map(r => {
+    const vectors = ordered.map(r => {
       if (!Array.isArray(r.embedding)) throw new Error('embedding endpoint returned a non-array embedding');
       return fitToStoreDimensions(r.embedding, this.model, !!this.opts.matryoshka);
     });
+    usage.vectors += vectors.length;
+    return vectors;
   }
 }

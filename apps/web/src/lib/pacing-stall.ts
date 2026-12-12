@@ -22,6 +22,7 @@ import { accounts } from '@buildd/core/db/schema';
 import { eq } from 'drizzle-orm';
 import { resolveEffectiveModel, type TaskKind } from '@buildd/core/model-router';
 import { sqlOrderByFn, sqlWhere } from '@buildd/core/db/relational-sql';
+import { getRealDaySpendByAccount } from '@/lib/account-day-spend';
 
 /**
  * API-key spend pressure for one team, or null when there is none. Cached per
@@ -35,20 +36,24 @@ async function teamSpendShare(teamId: string): Promise<number | null> {
   // conditionally rather than asserting causation — see the gate detail line.
   const teamAccounts = await db.query.accounts.findMany({
     where: sqlWhere(eq(accounts.teamId, teamId)),
-    columns: { id: true, teamId: true, authType: true, totalCost: true, maxCostPerDay: true },
+    columns: { id: true, teamId: true, authType: true, maxCostPerDay: true },
     orderBy: sqlOrderByFn((a, { asc }) => [asc(a.createdAt)]),
   });
   if (teamAccounts.length === 0) return null;
 
-  // API-key spend pressure, mirroring claim/route.ts. Without this, api-key
-  // teams at their daily cap still got the misleading fallback this gate exists
-  // to remove.
+  // API-key spend pressure, mirroring claim/route.ts: today's real spend
+  // against the daily cap, for every capped api account in one grouped read.
+  // Without this, api-key teams at their daily cap still got the misleading
+  // fallback this gate exists to remove.
+  const capped = teamAccounts
+    .filter(a => a.authType === 'api' && a.maxCostPerDay)
+    .map(a => ({ id: a.id, cap: parseFloat(a.maxCostPerDay!.toString()) }))
+    .filter(a => a.cap > 0);
+  if (capped.length === 0) return null;
+  const spentToday = await getRealDaySpendByAccount(capped.map(a => a.id));
   let pct = 0;
-  for (const a of teamAccounts) {
-    if (a.authType !== 'api' || !a.maxCostPerDay) continue;
-    const cap = parseFloat(a.maxCostPerDay.toString());
-    if (!cap) continue;
-    pct = Math.max(pct, Math.min(1, parseFloat((a.totalCost ?? 0).toString()) / cap));
+  for (const a of capped) {
+    pct = Math.max(pct, Math.min(1, (spentToday.get(a.id) ?? 0) / a.cap));
   }
 
   return pct > 0 ? pct : null;

@@ -20,13 +20,14 @@ let auth: string[] = [];
 function fakeGuard(allow = true) {
   const seen: VoyageRequest[] = [];
   const settled: number[] = [];
+  const details: unknown[] = [];
   const guard: VoyageGuard = {
     async admit(r) {
       seen.push(r);
-      return allow ? { settle: t => { settled.push(t); } } : null;
+      return allow ? { settle: (t, d) => { settled.push(t); details.push(d); } } : null;
     },
   };
-  return { guard, seen, settled };
+  return { guard, seen, settled, details };
 }
 
 beforeEach(() => {
@@ -71,6 +72,13 @@ describe('VoyageEmbedder through the guard', () => {
     await e.embed(['abc', 'def', 'ghi'], 'document', CALL);
     expect(bodies.length).toBe(3);
     expect(settled).toEqual([33]);
+  });
+
+  it('reports the vectors it got back; Voyage reports usage, so nothing is estimated', async () => {
+    const { guard, details } = fakeGuard();
+    const e = new VoyageEmbedder('k', 'voyage-4-large', 1024, { guard, maxTokensPerRequest: 1 });
+    await e.embed(['abc', 'def'], 'document', CALL);
+    expect(details).toEqual([{ vectors: 2, estimatedTokens: 0 }]);
   });
 
   it('makes no request and returns null when denied', async () => {

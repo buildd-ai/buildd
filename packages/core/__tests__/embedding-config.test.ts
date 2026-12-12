@@ -129,11 +129,13 @@ describe('a team picks one of its providers', () => {
     expect(asked).toEqual([{ provider: 'openrouter', teamId: TEAM, workspaceId: WS }]);
     expect(cfg).toMatchObject({
       provider: 'openai_compat', baseUrl: 'https://openrouter.ai/api/v1', model: 'openai/text-embedding-3-large',
-      apiKey: 'sk-or-team', source: 'team', unavailable: null,
+      apiKey: 'sk-or-team', source: 'team', unavailable: null, vendor: 'openrouter',
     });
     const e = getEmbedderForCorpus('memory', cfg, fallback);
     expect(e).toBeInstanceOf(OpenAICompatibleEmbedder);
     expect(e!.model).toBe('openai/text-embedding-3-large');
+    // The usage row says which provider's key paid, not only "an endpoint".
+    expect((e as OpenAICompatibleEmbedder).vendor).toBe('openrouter');
   });
 
   it("a gateway: the gateway credential's base URL and key", async () => {
@@ -142,7 +144,7 @@ describe('a team picks one of its providers', () => {
       loadSetting: setting('litellm', 'qwen3-embedding'),
       resolveCredential: async () => ({ apiKey: 'gw-key', baseUrl: 'https://gw.example.test/v1' }),
     });
-    expect(cfg).toMatchObject({ provider: 'openai_compat', baseUrl: 'https://gw.example.test/v1', model: 'qwen3-embedding', apiKey: 'gw-key', source: 'team' });
+    expect(cfg).toMatchObject({ provider: 'openai_compat', baseUrl: 'https://gw.example.test/v1', model: 'qwen3-embedding', apiKey: 'gw-key', source: 'team', vendor: 'litellm' });
   });
 
   it('a team-wide namespace (team id as owner) resolves with no workspace', async () => {
