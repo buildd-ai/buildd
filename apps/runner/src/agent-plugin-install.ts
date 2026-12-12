@@ -324,6 +324,12 @@ export function builddMcpEntry(server: string, apiKey: string): Json {
   return { type: 'http', url: `${server.replace(/\/+$/, '')}/api/mcp`, headers: { Authorization: `Bearer ${apiKey}` } };
 }
 
+/** A key entry pointed at one workspace by repo (owner/name); any other entry unchanged. */
+export function withRepoParam(entry: Json, repo: string): Json {
+  if (builddMcpAuthKind(entry) !== 'key' || typeof entry.url !== 'string' || entry.url.includes('?')) return entry;
+  return { ...entry, url: `${entry.url}?repo=${encodeURIComponent(repo).replace(/%2F/gi, '/')}` };
+}
+
 /** Key-free entry for one workspace: Claude Code runs the OAuth sign-in itself. */
 export function builddOAuthMcpEntry(server: string, workspaceId: string): Json {
   return { type: 'http', url: `${server.replace(/\/+$/, '')}/api/mcp-oauth/${encodeURIComponent(workspaceId)}` };
@@ -482,7 +488,11 @@ export function planMcpRegistration(opts: {
     const oauth = opts.oauthEntry?.(f.repo) ?? null;
     const project = config.projects[f.path] ?? {};
     if (oauth && otherTeam(f.repo) && builddMcpAuthKind(project.mcpServers?.buildd) === 'key') repaired.push(f.path);
-    config.projects[f.path] = { ...project, mcpServers: { ...(project.mcpServers ?? {}), buildd: oauth ?? opts.entry } };
+    // --here with a key names the workspace's repo: a key limited to some
+    // workspaces is refused on the bare URL. Only a known workspace repo, since
+    // a ?repo= that matches no workspace is refused too.
+    const entry = oauth ?? (opts.mode === 'here' && isWorkspace(f) ? withRepoParam(opts.entry, f.repo!) : opts.entry);
+    config.projects[f.path] = { ...project, mcpServers: { ...(project.mcpServers ?? {}), buildd: entry } };
     written.push({ path: f.path, repo: f.repo, oauth: !!oauth, otherTeam: otherTeam(f.repo) });
   }
   // A folder with its own .mcp.json is left alone, unless a local key entry from

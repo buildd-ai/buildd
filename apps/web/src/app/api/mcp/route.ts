@@ -1061,6 +1061,14 @@ async function handleMcpRequest(req: Request): Promise<Response> {
     }
   }
 
+  // A key limited to some workspaces that named none: say how to name one. The
+  // request named nothing, so this reveals nothing about which workspaces exist.
+  if (account.workspaceIds != null && !workspaceId && !workspaceParam && !repoParam) {
+    return new Response(JSON.stringify({
+      error: "forbidden",
+      message: "This key is limited to specific workspaces. Add ?repo=<owner/name> or ?workspace=<id> to the MCP URL.",
+    }), { status: 403, headers: { "Content-Type": "application/json" } });
+  }
   if (account.workspaceIds != null && (!workspaceId || !tokenWorkspaceAllowed(account.workspaceIds, workspaceId) || !(await verifyAccountWorkspaceAccess(account, workspaceId)))) return new Response(JSON.stringify({error:'forbidden'}), {status:403});
 
   // A `?worker=` id is the worker this session acts as; it must be one the
