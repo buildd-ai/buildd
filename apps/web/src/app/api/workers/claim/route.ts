@@ -19,6 +19,7 @@ import { INTERACTIVE_RUNNER, INTERACTIVE_SESSION_HEADER, UNVERIFIED_INTERACTIVE_
 import { INTERACTIVE_CLAIM_SESSION_KEY, INTERACTIVE_CLAIM_USER_KEY } from '@/lib/interactive-worker-liveness';
 import { claimingUserId } from '@/lib/worker-owner';
 import { getAccountWorkspacePermissions } from '@/lib/account-workspace-cache';
+import { getAccountRealDaySpendUsd } from '@/lib/account-day-spend';
 import { triggerEvent, channels, events } from '@/lib/pusher';
 import { isStorageConfigured, generateDownloadUrl } from '@/lib/storage';
 import { cleanupStaleWorkers } from '@/lib/stale-workers';
@@ -538,14 +539,19 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // An `api` account's spend today, read once (one aggregate over its real
+  // worker rows) for the daily cost gate here and the router's budget pressure
+  // below. `accounts.totalCost` is never written, so it cannot be the source.
+  const dailyCostCap = account.authType === 'api' && account.maxCostPerDay
+    ? parseFloat(account.maxCostPerDay.toString())
+    : 0;
+  const spentTodayUsd = dailyCostCap > 0 ? await getAccountRealDaySpendUsd(account.id) : 0;
+
   // Auth-type specific checks
   if (account.authType === 'api') {
-    if (
-      account.maxCostPerDay &&
-      parseFloat(account.totalCost.toString()) >= parseFloat(account.maxCostPerDay.toString())
-    ) {
+    if (dailyCostCap > 0 && spentTodayUsd >= dailyCostCap) {
       return NextResponse.json(
-        accountLimitRefusal({ code: 'daily_cost_limit', limit: account.maxCostPerDay, current: account.totalCost }),
+        accountLimitRefusal({ code: 'daily_cost_limit', limit: account.maxCostPerDay, current: spentTodayUsd.toFixed(2) }),
         { status: 429 }
       );
     }
@@ -1104,9 +1110,7 @@ export async function POST(req: NextRequest) {
 
   // Compute router inputs once per claim request. The router is pure; the
   // signals below feed its budget-pressure and spike-detection gates.
-  const dailyBudgetPct = account.authType === 'api' && account.maxCostPerDay
-    ? Math.min(1, parseFloat(account.totalCost.toString()) / parseFloat(account.maxCostPerDay.toString()))
-    : 0;
+  const dailyBudgetPct = dailyCostCap > 0 ? Math.min(1, spentTodayUsd / dailyCostCap) : 0;
 
   const tenMinAgo = new Date(now.getTime() - 10 * 60 * 1000);
   const recentClaims = await db
