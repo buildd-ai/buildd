@@ -70,8 +70,8 @@ describe('prompt and server', () => {
     expect(s).toContain('salvage');
   });
 
-  it('builds an in-process MCP server', () => {
-    const server = createOwnBranchRewriteServer(b) as { type: string; name: string };
+  it('builds an in-process MCP server', async () => {
+    const server = await createOwnBranchRewriteServer(b) as { type: string; name: string };
     expect(server.type).toBe('sdk');
     expect(server.name).toBe('buildd_branch');
   });

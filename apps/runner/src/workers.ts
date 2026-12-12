@@ -5533,7 +5533,7 @@ export class WorkerManager {
           remoteHeadAtStart: worker.worktreePath && worker.branch ? await readRemoteHead(worker.worktreePath, worker.branch) : null,
         });
         if (ownBranchBinding) {
-          (queryOptions.mcpServers as Record<string, unknown>)[OWN_BRANCH_SERVER_NAME] = createOwnBranchRewriteServer(ownBranchBinding, (r) => {
+          (queryOptions.mcpServers as Record<string, unknown>)[OWN_BRANCH_SERVER_NAME] = await createOwnBranchRewriteServer(ownBranchBinding, (r) => {
             this.addMilestone(worker, {
               type: 'status',
               label: r.ok ? `Rewrote own PR branch onto ${r.base}${r.dropped.length ? `, dropped ${r.dropped.length} commit(s)` : ''}` : `Branch rewrite refused: ${r.reason}`,

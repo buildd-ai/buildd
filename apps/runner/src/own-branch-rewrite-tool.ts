@@ -9,7 +9,6 @@
  * passes only the commits to drop; a `branch` argument is a cross-check that
  * fails when it names anything else.
  */
-import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import { readRepairTarget } from '@buildd/core/repair-target';
 import { gitRunAsync } from './git-async';
@@ -83,7 +82,10 @@ export async function runOwnBranchRewrite(
   return result;
 }
 
-export function createOwnBranchRewriteServer(binding: OwnBranchBinding, onResult?: (r: RewriteOwnBranchResult) => void) {
+// The SDK is imported lazily: a static import makes every module that reaches this
+// file need `createSdkMcpServer` at load time, which breaks tests that stub the SDK.
+export async function createOwnBranchRewriteServer(binding: OwnBranchBinding, onResult?: (r: RewriteOwnBranchResult) => void) {
+  const { createSdkMcpServer, tool } = await import('@anthropic-ai/claude-agent-sdk');
   return createSdkMcpServer({
     name: OWN_BRANCH_SERVER_NAME,
     version: '1.0.0',
