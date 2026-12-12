@@ -191,7 +191,11 @@ describe('Start anyway: assessment, coordination, park and resume', () => {
     const requested = startAnywayPhase({ intent: { id: 'f1' }, claimed: false, parked: false, executing: false });
     expect(requested.phase).toBe('requested');
     expect(requested.label.toLowerCase()).not.toContain('running');
-    expect(startAnywayPhase({ intent: { id: 'f1' }, claimed: true, parked: false, executing: true }).phase).toBe('assessing');
+    expect(requested.label).toMatch(/^Start requested/);
+    const running = startAnywayPhase({ intent: { id: 'f1' }, claimed: true, parked: false, executing: true });
+    expect(running.phase).toBe('assessing');
+    // R-12 wording: the task is running; no agent persona.
+    expect(running.label).toBe('Task running');
     const blocked = startAnywayPhase({ intent: { id: 'f1' }, claimed: true, parked: true, executing: false, prerequisite: { title: 'Upstream task' }, nextStep: 'wait for the API' });
     expect(blocked.phase).toBe('blocked');
     expect(blocked.label).toContain('Upstream task');

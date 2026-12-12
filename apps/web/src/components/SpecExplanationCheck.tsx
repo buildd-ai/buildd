@@ -81,8 +81,10 @@ function Group({ title, testid, children }: { title: string; testid: string; chi
  * revision does not change are listed apart. Nothing here is written by a
  * model when the page loads.
  */
-export default function SpecExplanationCheck({ explanation, coverage, sectionWords, opened, onToggle, onReveal }: {
+export default function SpecExplanationCheck({ explanation, changeNote, coverage, sectionWords, opened, onToggle, onReveal }: {
   explanation: SpecExplanation | null;
+  /** The head's change summary: what leads when no explanation was written (revisions from before explanations existed). */
+  changeNote?: string | null;
   coverage: ExplanationCoverage;
   sectionWords: Record<string, WordOp[]>;
   opened: ReadonlySet<string>;
@@ -99,7 +101,14 @@ export default function SpecExplanationCheck({ explanation, coverage, sectionWor
       {questionToLead(explanation) ? <SpecQuestion question={questionToLead(explanation)!} /> : null}
       {explanation
         ? <p className="text-lede text-text-primary [overflow-wrap:anywhere]" data-testid="spec-explain-summary">{explanation.summary}</p>
-        : <p className="text-body text-text-secondary" data-testid="spec-explain-summary">The author gave no explanation. Open each change to read it.</p>}
+        : changeNote?.trim()
+          ? (
+            <div className="flex flex-col gap-1">
+              <p className="text-lede text-text-primary [overflow-wrap:anywhere]" data-testid="spec-explain-summary">{changeNote.trim()}</p>
+              <p className="text-meta text-text-muted" data-testid="spec-explain-note-source">From the author's change note. No line-by-line explanation was written with this revision, so open each change to read it.</p>
+            </div>
+          )
+          : <p className="text-body text-text-secondary" data-testid="spec-explain-summary">No explanation was written with this revision. Open each change to read it.</p>}
       <div className="flex flex-col gap-1">
         <p className={`text-body font-semibold ${coverage.passed ? 'text-status-success' : 'text-status-warning'}`} data-testid="spec-explain-coverage" data-passed={coverage.passed ? 'yes' : 'no'}>
           {coverage.line}

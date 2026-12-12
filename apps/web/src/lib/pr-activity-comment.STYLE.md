@@ -35,7 +35,9 @@ deciding whether to step in, so every rule below comes down to two things:
 | migration-number collision, fix not claimed | `migration_collision_fixing` | ○ Migration slot conflict · fix N of M queued · waiting for an agent | none |
 | worker claimed the fix | `fix_started` | Fixing · fix N of M | spinner |
 | fix pushed | `changes_pushed` | ○ Pushed `abc1234` · waiting on checks | none |
-| fix task finished | `fix_ended` | ○ Fix N of M finished · waiting on checks (or `ended · failed`) | none |
+| fix still unclaimed past the threshold (maintenance sweep) | `fix_waiting_runner` | ○ CI fix N of M queued · waiting for a runner since <time> | none |
+| worker claimed the same fix again | `fix_started` (repeat) | Retrying fix N of M · previous run failed: <reason> | spinner |
+| fix task finished | `fix_ended` | ○ Fix N of M finished · waiting on checks (or `ended · failed: <reason>`, `ended · run 2 · failed before starting: <reason>`) | none |
 | approved, auto-merge pending | `review_approved` | ✓ Approved · merging once checks pass | none |
 | approved, human merges | `review_approved_awaiting_human` | ✓ Approved · ready to merge | none |
 | needs a human | `review_escalated`, `review_failed`, `human_review_required`, `ci_exhausted` | ⚑ … · needs a human | none |
@@ -94,6 +96,22 @@ Rules:
   checks and approved are not motion.
 - **Always give the iteration** ("fix 1 of 3") when there is one, and link the
   task that is doing the work.
+- **The counter never silently repeats.** A second claim of the same iteration
+  reads `Retrying fix 1 of 3 · run 2`, and its header names how the previous
+  run ended (`previous run failed before starting: runner environment`). That
+  run's end reads `Fix 1 of 3 ended · run 2 · …`. Counted at render time from
+  the `fix_started` rows, so older comments renumber on their next edit.
+- **A failed fix says why, in a few words.** `fix_ended` carries `reason`
+  (`safeFailureReason`: a known cause or failure class, the words a failed
+  task's row shows) and `beforeStart` (the run ended with no turns). Never raw
+  error text; a cause that could hold a credential, a link or an address is
+  dropped and the row just says `failed`. The row clips the reason to fit; the
+  header has it whole.
+- **A fix nobody has claimed says it waits for a runner.** Past 15 minutes
+  unclaimed, the maintenance sweep appends `fix_waiting_runner` once per task
+  (`lib/pr-activity-fix-waiting-sweep.ts`). Its header carries the
+  one other absolute time the comment shows, the time the fix was queued: a
+  fixed instant, so it never goes stale.
 - **Name the task in the header when its title is known** — `Waiting for fix
   task: <title>` (or `Fixing: <title>` once claimed) replaces the generic "Fix
   N of M queued" headline, so a reader sees which task, not just a count. The
@@ -106,8 +124,8 @@ Rules:
 Use these words and no synonyms. They match the dashboard (`CondensedTimeline`,
 `PrStatusLine`): lowercase after the first word, `·` as the only separator.
 
-review queued · re-review queued · reviewing · re-reviewing · changes requested · queued · fixing · finished ·
-ended · pushed ·
+review queued · re-review queued · reviewing · re-reviewing · changes requested · queued · still queued · fixing ·
+retrying · finished · ended · failed before starting · pushed · waiting for a runner ·
 waiting for an agent · waiting on checks · approved · ready to merge ·
 needs a human · merged · closed without merging
 

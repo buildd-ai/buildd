@@ -29,3 +29,24 @@ describe('claimCandidateWhere: the reservation gate (spec claim-gate-legibility 
     }
   });
 });
+
+describe('claimCandidateWhere: the startAt floor and a runner-login credential hold (failure-incident-recovery §18.3)', () => {
+  it("lets a claiming account whose login is not the held one past the floor", () => {
+    const { gates } = claimCandidateWhere({ ...base, accountType: 'runner' });
+    const q = render(gates.startAt)!;
+    expect(q.sql).toContain(`'credentialHold'->>'credentialKey'`);
+    expect(q.sql).toContain(`'failedAccountKeys'`);
+    expect(q.params).toContain('account:acct-1');
+  });
+
+  it('without an account (the runner queue view, the wait-load estimate) the floor is the plain one', () => {
+    const { accountId: _omit, ...noAccount } = base;
+    const { gates } = claimCandidateWhere({ ...noAccount, accountType: 'runner' });
+    expect(render(gates.startAt)!.sql).not.toContain('credentialHold');
+  });
+
+  it('a force claim has no floor at all', () => {
+    const { gates } = claimCandidateWhere({ ...base, forceClaim: true });
+    expect(gates.startAt).toBeUndefined();
+  });
+});

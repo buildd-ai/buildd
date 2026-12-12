@@ -483,7 +483,7 @@ export function forceDialog(reasons: readonly WaitingReason[]): ForceDialog {
     kind: r.kind,
     gate: gateName(r.kind),
     // A mission blocker's label only restates the gate; the sentence says it.
-    sentence: `${r.blocker && r.blocker.type !== 'mission' ? `${r.blocker.label}: ` : ''}${r.because}${r.kind === 'dep_declared' ? '; the agent assesses what can proceed first and parks if nothing can' : ''}`,
+    sentence: `${r.blocker && r.blocker.type !== 'mission' ? `${r.blocker.label}: ` : ''}${r.because}${r.kind === 'dep_declared' ? '; it starts now and the work that can proceed goes ahead' : ''}`,
   }));
   const overlapped = forceable.filter(r => r.overlap && r.overlap.pathCount > 0);
   const fileCount = overlapped.reduce((n, r) => n + (r.overlap?.pathCount ?? 0), 0);
