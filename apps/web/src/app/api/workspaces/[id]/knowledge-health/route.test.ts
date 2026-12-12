@@ -36,6 +36,9 @@ mock.module('@buildd/core/knowledge-store', () => ({
 const mockGetIngestSwitchHealth = mock(async () => ({ enabled: true, skippedJobs: 0 }) as any);
 mock.module('@/lib/knowledge-ingest-switch', () => ({ getIngestSwitchHealth: mockGetIngestSwitchHealth }));
 
+const mockLoadWorkspaceEmbeddingUsage = mock(async () => null as unknown);
+mock.module('@/lib/team-embedding-usage', () => ({ loadWorkspaceEmbeddingUsage: mockLoadWorkspaceEmbeddingUsage }));
+
 const originalNodeEnv = process.env.NODE_ENV;
 
 import { GET } from './route';
@@ -221,5 +224,34 @@ describe('GET /api/workspaces/[id]/knowledge-health: ingest switch', () => {
     const res = await GET(createMockRequest({ authorization: 'Bearer bld_x' }), { params: mockParams });
     expect(res.status).toBe(200);
     expect((await res.json()).ingest).toBeNull();
+  });
+});
+
+describe('GET /api/workspaces/[id]/knowledge-health: team embedding usage', () => {
+  beforeEach(() => {
+    mockAuthenticateApiKey.mockReset();
+    mockAuthenticateApiKey.mockResolvedValue({ id: 'acct-1' });
+    mockVerifyAccountWorkspaceAccess.mockReset();
+    mockVerifyAccountWorkspaceAccess.mockResolvedValue(true);
+    mockGetKnowledgeHealth.mockReset();
+    mockGetKnowledgeHealth.mockResolvedValue(SAMPLE_HEALTH);
+    mockGetWorkspaceVoyageBudget.mockReset();
+    mockGetWorkspaceVoyageBudget.mockResolvedValue(null);
+    mockLoadWorkspaceEmbeddingUsage.mockReset();
+  });
+
+  it("returns the team's embedding usage beside the health", async () => {
+    const usage = { teamId: 'team-1', estimate: true, windows: {}, byModel: [] };
+    mockLoadWorkspaceEmbeddingUsage.mockResolvedValue(usage);
+    const res = await GET(createMockRequest({ authorization: 'Bearer bld_x' }), { params: mockParams });
+    expect((await res.json()).embeddingUsage).toEqual(usage);
+    expect(mockLoadWorkspaceEmbeddingUsage).toHaveBeenCalledWith('ws-1');
+  });
+
+  it('still serves the health when usage cannot be read', async () => {
+    mockLoadWorkspaceEmbeddingUsage.mockRejectedValue(new Error('db down'));
+    const res = await GET(createMockRequest({ authorization: 'Bearer bld_x' }), { params: mockParams });
+    expect(res.status).toBe(200);
+    expect((await res.json()).embeddingUsage).toBeNull();
   });
 });

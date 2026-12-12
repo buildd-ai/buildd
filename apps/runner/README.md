@@ -211,6 +211,7 @@ Codex task per login, or give Codex a team OpenAI API key.
 | `buildd status` | Show login status |
 | `buildd service install\|uninstall\|status\|logs` | Manage the background service (macOS/Linux) |
 | `buildd init <workspace-id>` | Write a per-repo `.mcp.json` for Claude Code |
+| `buildd workspace list\|status\|link\|index` | Add a repo to buildd and get it indexed without calling the API by hand: `list` workspaces with their repo and knowledge switches, `status <ws> [--wait]` for chunks, code index and the last ingest per repo, `link <ws> <owner/repo>`, `index <ws> [--code\|--docs\|--off]`. `<ws>` is an id, name or repo; `--json` on every subcommand |
 | `buildd install --global` | Register the buildd MCP server for your workspace folders only, across every team you are in (per folder in `~/.claude.json`; a folder in a team your login key can't reach signs in with OAuth instead; a repo with its own buildd `.mcp.json` is left alone), and install the session presence hooks + skill for every detected client (Claude Code, Codex, Cursor) — see `plugin/README.md` |
 | `buildd install --here` | Register the buildd MCP server for the current folder, workspace or not (e.g. to set up a new workspace) |
 | `buildd install --global --everywhere` | Register it for every Claude Code session instead |

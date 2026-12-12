@@ -8,7 +8,7 @@ domain: billing
 surfaces: [packages/core/voyage-budget.ts, packages/core/knowledge-store/voyage-guard.ts, packages/core/knowledge-store/voyage-embedder.ts, packages/core/knowledge-store/reranker.ts]
 related: [knowledge-store-retrieval, knowledge-ingest-pipeline, pluggable-knowledge-store]
 keywords: [voyage, BYOK, openai_compat, embedding endpoint, unmetered, voyage_api_key, fair use, embedding spend, rerank tokens, usage.total_tokens, VOYAGE_BUDGET_ENFORCED, voyage_usage_monthly, voyage_usage_daily, lexical fallback, budgetFallback, MAX_FULL_INGEST_BYTES]
-verified_by: [packages/core/__tests__/knowledge-embedding-status.test.ts, packages/core/__tests__/voyage-budget.test.ts, packages/core/__tests__/voyage-guard.test.ts, packages/core/__tests__/voyage-client-boundary.test.ts, packages/core/__tests__/voyage-spend-store.test.ts, packages/core/__tests__/knowledge-ingest-filter.test.ts, packages/core/__tests__/knowledge-full-ingest.test.ts, packages/core/__tests__/openai-compatible-embedder.test.ts]
+verified_by: [packages/core/__tests__/embedding-prices.test.ts, apps/web/src/lib/team-embedding-usage.test.ts, packages/core/__tests__/knowledge-embedding-status.test.ts, packages/core/__tests__/voyage-budget.test.ts, packages/core/__tests__/voyage-guard.test.ts, packages/core/__tests__/voyage-client-boundary.test.ts, packages/core/__tests__/voyage-spend-store.test.ts, packages/core/__tests__/knowledge-ingest-filter.test.ts, packages/core/__tests__/knowledge-full-ingest.test.ts, packages/core/__tests__/openai-compatible-embedder.test.ts]
 supersedes: []
 # Structural conformance only; passing does not certify every prose invariant.
 assertions:
@@ -90,9 +90,13 @@ own key is not counted against any allowance.
   `mode: 'vector'` callers get an empty result, as they do with no embedder.
 - **R-7 Recorded.** Each call emits a `voyage.call` span (with an
   `embedding.provider` attribute) and adds to `voyage_usage_daily`, keyed by
-  day, team, kind, model, corpus, caller and key source (`platform` or `byok`
-  for Voyage; `endpoint` or `unmetered` for R-10). Metering runs whether or not
-  the guard enforces.
+  day, team, kind, model, corpus, caller, key source (`platform` or `byok`
+  for Voyage; `endpoint` or `unmetered` for R-10) and `embedding_provider`
+  (`voyage`, `local_runner`, or the team's picked `openrouter`/`openai`/
+  `litellm`; empty for an env endpoint). A row also counts requests, vectors
+  returned, and `estimated_tokens`: the part of its tokens that is an estimate
+  because the API reported no usage. Metering runs whether or not the guard
+  enforces.
 - **R-8 Surfaced.** A refused paid call stamps `exhausted_at` on the monthly row.
   `GET /api/workspaces/[id]/knowledge-health` returns `voyageBudget`, and the
   workspace knowledge panel shows a notice from 80% used, or that the plan is
@@ -104,6 +108,13 @@ own key is not counted against any allowance.
   the embedder resolves it), whether its credential is present (never the
   credential) and the namespaces' re-embed state
   (`packages/core/knowledge-store/embedding-status.ts`).
+  It also carries `embeddingUsage` (`TeamEmbeddingUsage`): the
+  team's embed tokens, requests, vectors and estimated cost for the last 1, 7
+  and 30 UTC days, and the last 30 days by provider, model and whose key paid
+  (`buildd`, `team`, `none`, `unknown`). Cost is an estimate from the list
+  prices in `packages/core/knowledge-store/embedding-prices.ts` (overridable by
+  `VOYAGE_PRICE_TABLE`), never fetched at runtime; an unpriced model's tokens
+  are reported as `unpricedTokens`, never costed at 0.
 
 - **R-9 Names kept.** The guard, its tables and its span keep their Voyage
   names; they now also cover the embedding endpoint of R-10. Renaming them is

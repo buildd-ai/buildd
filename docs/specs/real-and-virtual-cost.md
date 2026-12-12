@@ -245,8 +245,15 @@ measure.
   on it as today, so the cutover changes nothing until bases are reported.
 - A `mixed` row draws only its virtual part, when a split exists; without a
   split it draws its whole cost, as today.
-- The forecast's pool burn rate (`getBudgetForecast`) excludes `real` rows for
-  the same reason.
+- The team monthly budget (`monthlyBudgetUsd`) guards money, so it counts only
+  `real` rows: the month's spend (`getRealMonthSpendUsd`) and the forecast's
+  burn rate that projects it (`getBudgetForecast`) read the same team-wide
+  `real` rows. `virtual`, `mixed`, `unknown` and NULL rows never count toward
+  it. The pool above still drives the budget's threshold alerts
+  (`usage-and-cost-accounting.md`, Verification gaps).
+- An `api` account's daily cost limit (`maxCostPerDay`) counts the account's
+  own `real` rows since UTC midnight, the same basis
+  (`apps/web/src/lib/account-day-spend.ts`).
 - The mission `costBudgetUsd` gate (`getMissionSpendUsd`, and the mission
   block of `getBudgetForecast`) guards money: `virtual` rows never count toward
   it, so plan usage, including interactive sessions on a subscription, is not
@@ -262,6 +269,9 @@ measure.
   row still carries the cost.
 - AC-14: GIVEN a terminal report with `costBasis: 'virtual'` WHEN it is applied
   THEN `teams.monthlyCostUsd` rises by the cost, exactly as before this spec.
+- AC-18: GIVEN a team whose last 24h holds `virtual` workers only WHEN its
+  forecast is computed THEN the burn rate is null, and GIVEN `real` workers at
+  $2.50 and $1.50 THEN it is $4 a day.
 
 ---
 
@@ -309,6 +319,7 @@ Existing, to change:
 - Pool: `packages/core/budget-alerts.ts` (`countsTowardAgentSdkCreditPool`)
 - Rollups: `apps/web/src/lib/usage-stats.ts`, `apps/web/src/lib/insights-flow.ts`,
   `apps/web/src/lib/insights-flow-query.ts`, `apps/web/src/lib/budget-forecast.ts`
+- Daily cost limit: `apps/web/src/lib/account-day-spend.ts`
 - Schema: `packages/core/db/schema.ts` (`workers`, `ResultMeta`)
 
 New: `workers.cost_basis`, `resultMeta.usageByBasis`,

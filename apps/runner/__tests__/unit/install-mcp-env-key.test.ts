@@ -13,7 +13,7 @@
 import { describe, it, expect, afterEach } from 'bun:test';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { basename, join } from 'path';
 import { mcpStatusLines, planMcpRegistration, projectMcpKeyEnvUrl } from '../../src/agent-plugin-install';
 
 const keyEntry = { type: 'http', url: 'https://b.test/api/mcp', headers: { Authorization: 'Bearer bld_login' } };
@@ -110,7 +110,8 @@ describe('mcpStatusLines', () => {
     writeMcp(folder, { buildd: { type: 'http', url: projectUrl, headers: { Authorization: 'Bearer ${BUILDD_API_KEY}' } } });
     writeFileSync(join(home, '.claude.json'), JSON.stringify({ projects: { [folder]: {} } }));
     const lines = mcpStatusLines(home, { BUILDD_HOME: join(home, '.buildd') }, 'linux');
-    const row = lines.find(l => l.includes(folder.replace(/\\/g, '/')));
+    // On Windows the listing shows the path with forward slashes: match the unique temp name.
+    const row = lines.find(l => l.includes(basename(folder)));
     expect(row).toBeDefined();
     expect(row).toContain('BUILDD_API_KEY');
     expect(row).toContain('buildd install --global');
@@ -121,7 +122,7 @@ describe('mcpStatusLines', () => {
     const folder = tmp();
     writeMcp(folder, { buildd: { type: 'http', url: projectUrl, headers: { Authorization: 'Bearer ${BUILDD_API_KEY}' } } });
     writeFileSync(join(home, '.claude.json'), JSON.stringify({ projects: { [folder]: { mcpServers: { buildd: keyEntry } } } }));
-    const row = mcpStatusLines(home, { BUILDD_HOME: join(home, '.buildd') }, 'linux').find(l => l.includes(folder.replace(/\\/g, '/')));
+    const row = mcpStatusLines(home, { BUILDD_HOME: join(home, '.buildd') }, 'linux').find(l => l.includes(basename(folder)));
     expect(row).toContain('key');
     expect(row).not.toContain('BUILDD_API_KEY');
   });

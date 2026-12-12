@@ -321,8 +321,12 @@ describe('send_worker_message MCP handler', () => {
     const q = rendered(queueSet.context);
     // appended from the column itself, not from a copy read earlier
     expect(q.sql).toContain(`COALESCE("tasks"."context" -> 'pendingWorkerMessages', '[]'::jsonb) ||`);
+    // one envelope, wrapped into an array by the statement itself
+    expect(q.sql).toContain('jsonb_build_array(');
+    // the sender's title is looked up inside the same write, not pre-read
+    expect(q.sql).toMatch(/SELECT sender\.title FROM "tasks" AS sender/);
     const payload = q.params.find((p: unknown) => typeof p === 'string' && p.includes('"hopCount"')) as string;
-    const [msg] = JSON.parse(payload);
+    const msg = JSON.parse(payload);
     expect(msg.hopCount).toBe(3);
     expect(msg.fromTaskId).toBe(SENDER_TASK_ID);
     expect(msg.type).toBe('question');

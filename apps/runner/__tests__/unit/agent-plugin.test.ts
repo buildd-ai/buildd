@@ -1014,6 +1014,22 @@ describe('installer', () => {
     expect(JSON.parse(readFileSync(join(home, '.claude.json'), 'utf8')).mcpServers.buildd.url).toBe('https://b.test/api/mcp');
   });
 
+  it('--here in a workspace checkout names its repo, so a key limited to some workspaces is not refused', async () => {
+    const ws = join(home, 'code', 'widget');
+    const other = join(home, 'code', 'side-project');
+    checkout(ws, 'acme/widget');
+    checkout(other, 'me/side-project');
+    const l = login(['acme/widget']);
+    expect((await runCli(['--here'], { home, cwd: ws, ...l })).code).toBe(0);
+    expect((await runCli(['--here'], { home, cwd: other, ...l })).code).toBe(0);
+    const cfg = JSON.parse(readFileSync(join(home, '.claude.json'), 'utf8'));
+    expect(cfg.projects[claudeProjectKey(ws)].mcpServers.buildd).toEqual({
+      type: 'http', url: 'https://b.test/api/mcp?repo=acme/widget', headers: { Authorization: 'Bearer bld_test' },
+    });
+    // Not a workspace (yet): ?repo= would match nothing and be refused, so the URL stays bare.
+    expect(cfg.projects[claudeProjectKey(other)].mcpServers.buildd.url).toBe('https://b.test/api/mcp');
+  });
+
   it('--oauth points each workspace folder at its own OAuth endpoint and writes no key anywhere', async () => {
     const ws = join(home, 'code', 'widget');
     const api = join(home, 'code', 'api');

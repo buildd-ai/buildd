@@ -30,6 +30,20 @@ describe('pinnedFixDescription', () => {
     expect(d).toContain('bun run type-check');
     expect(d.indexOf('## Before you push')).toBeLessThan(d.indexOf('## When it is done'));
   });
+  test('a finding that asks to drop commits or rebase points at the branch-rewrite tool', () => {
+    const asks = [
+      { findings: [{ id: 'r1:0', path: null, line: null, title: 'Remove the unrelated commit from this PR', status: 'open' }], feedback: null },
+      { findings: [], feedback: 'Rebase onto dev and drop commit abc1234.' },
+    ];
+    for (const ask of asks) {
+      const d = pinnedFixDescription({ ...base, ...ask, owner: { description: null } });
+      expect(d).toContain('## Rewriting the branch');
+      expect(d).toContain('mcp__buildd_branch__rewrite_own_branch');
+      expect(d).toContain('dropCommits');
+      expect(d.indexOf('## Rewriting the branch')).toBeLessThan(d.indexOf('## When it is done'));
+    }
+    expect(pinnedFixDescription({ ...base, owner: { description: null } })).not.toContain('## Rewriting the branch');
+  });
   test('a coordination or bookkeeping owner\'s description is never copied', () => {
     for (const owner of [{ description: 'It performs no work of its own.', kind: 'coordination' }, { description: 'It performs no work of its own.', category: 'bookkeeping' }]) {
       const d = pinnedFixDescription({ ...base, owner });

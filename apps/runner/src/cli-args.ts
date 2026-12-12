@@ -6,7 +6,7 @@
  * arguments are now answered here and never reach the runner.
  *
  * The launchers (install.sh, and install.ps1's buildd.cmd) handle their own
- * subcommands (init, install, login, logout, status, service) before the runner
+ * subcommands (init, install, login, logout, status, service, workspace) before the runner
  * is invoked; everything else arrives here.
  */
 
@@ -29,6 +29,8 @@ export const RUNNER_USAGE = [
   '  buildd status              Show whether you are signed in and which model login each agent uses',
   '  buildd service <cmd>       Run in the background: install | status | logs | uninstall',
   '  buildd init <workspace-id> Write .mcp.json for this repo',
+  '  buildd workspace <cmd>     Add repos and get them indexed: list | status [--wait] | link | index',
+  '                             (--json for agents; buildd workspace --help for the rest)',
   '  buildd install --global    Register the buildd MCP server for your workspace folders only,',
   '                             plus session presence hooks for Claude Code / Codex / Cursor',
   '  buildd install --here      Register the buildd MCP server for this folder (any repo)',

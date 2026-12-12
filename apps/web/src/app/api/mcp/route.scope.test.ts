@@ -260,6 +260,34 @@ describe('/api/mcp ?workspace= scope', () => {
   });
 });
 
+describe('/api/mcp key restricted to some workspaces', () => {
+  const restricted = () => mockAuthenticateApiKey.mockImplementationOnce(async () => ({
+    id: ACCOUNT_ID, level: 'worker', teamId: TEAM_A, authType: 'api', workspaceIds: [OWN_WS],
+  } as any));
+
+  beforeEach(() => mockHandleRecallAction.mockClear());
+
+  it('naming no workspace says to add ?repo= or ?workspace=', async () => {
+    restricted();
+    const res = await POST(recallRequest(''));
+    expect(res.status).toBe(403);
+    expect(res.headers.get('content-type')).toContain('application/json');
+    const body = await res.json();
+    expect(body.error).toBe('forbidden');
+    expect(body.message).toContain('?repo=<owner/name>');
+    expect(body.message).toContain('?workspace=<id>');
+    expect(mockHandleRecallAction).not.toHaveBeenCalled();
+  });
+
+  it('naming a workspace outside the restriction keeps the generic refusal', async () => {
+    restricted();
+    const res = await POST(recallRequest(`?workspace=${SIBLING_WS}`));
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: 'forbidden' });
+    expect(mockHandleRecallAction).not.toHaveBeenCalled();
+  });
+});
+
 // Friction 92866723: every MCP request from a token is liveness for the
 // interactive workers that token claimed, so the reaper keeps them.
 describe('/api/mcp interactive worker liveness', () => {

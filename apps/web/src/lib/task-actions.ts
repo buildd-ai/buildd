@@ -315,7 +315,7 @@ export function getGateReasonSubtitle(refusal: GateRefusal, ctx: GateCopyContext
     case 'coordination_hold':
       return refusal.canForce
         ? (refusal.force?.kinds?.includes('dep_declared')
-          ? 'It starts by itself when its prerequisite finishes. Start anyway lets its agent assess what can proceed first; the dependency stays.'
+          ? 'It starts by itself when its prerequisite finishes. Start anyway starts it now and the work that can proceed goes ahead; the dependency stays.'
           : 'It starts by itself when this clears. Force start skips only the gate named below.')
         : 'It starts by itself when this clears. This wait cannot be forced.';
     default:

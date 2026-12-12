@@ -167,7 +167,7 @@ const SAFE: Record<string, string[]> = {
   // A user id (who confirmed the link), not free text.
   skill_spec_links: ['confirmed_by'],
   voyage_usage_monthly: ['month'],
-  voyage_usage_daily: ['model', 'corpus', 'caller'],
+  voyage_usage_daily: ['model', 'corpus', 'caller', 'embedding_provider'],
   model_relay_usage_daily: ['kind', 'model'], // code-defined job kind and an Ollama tag
   teams: ['local_runner', // { runner id, Ollama tag } (LocalRunnerConfig), never a URL or key
     'subscription_wall_fallback', // a choice id and a dollar cap (packages/core/wall-fallback.ts)
@@ -234,7 +234,9 @@ const SAFE: Record<string, string[]> = {
   artifact_links: ['subject_kind', 'relation'],
   // Closed vocabularies (SPEC_SCOPES / SPEC_STATUSES) and a sha256 of a body scrubbed elsewhere.
   specs: ['scope', 'status'],
-  spec_revisions: ['content_hash', 'repo_refs', 'replaces'], // repo paths pinned to commit SHAs; replaces is spec ids
+  spec_revisions: ['content_hash', 'repo_refs', 'replaces', 'provenance'], // repo paths pinned to commit SHAs; replaces is spec ids
+  // Intent check: a revision hash, owner-conversation message ids and account/task ids (not prose); questions are scrubbed.
+  spec_intent_checks: ['content_hash', 'message_ids', 'checker_account_id', 'checker_task_id'],
   // A criterion id from the spec body (R-1, AC-2) and a git SHA.
   spec_outcome_verdicts: ['criterion_id', 'head_sha'],
   spec_verdict_sources: ['criterion_id'], // a criterion id from the spec body; source is a test|review literal union

@@ -260,4 +260,11 @@ export const reviewSubscribers: readonly AnySubscriber[] = [
     const r = await sweepOrphanAgentPrs(e.at);
     console.log(`[OrphanPrSweep] workspaces=${r.workspaces} openAgentPrs=${r.openAgentPrs} orphans=${r.orphans} adopted=${r.adopted} unattributed=${r.unattributed} deferred=${r.deferred} errors=${r.errors}`);
   }),
+  // Hourly: a CI or review fix no runner has claimed says so on its PR, once
+  // (lib/pr-activity-fix-waiting-sweep.ts).
+  subscriber('reviews', 'sweep.pr_hourly', 'fix-waiting-runner-sweep', async e => {
+    const { sweepFixesWaitingForRunner } = await import('@/lib/pr-activity-fix-waiting-sweep');
+    const n = await sweepFixesWaitingForRunner(e.at);
+    console.log(`[FixWaitingRunner] announced=${n}`);
+  }),
 ];

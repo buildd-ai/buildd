@@ -171,7 +171,7 @@ export class VoyageEmbedder implements Embedder {
     });
     if (!permit) return null;
 
-    const usage = { tokens: 0 };
+    const usage = { tokens: 0, vectors: 0 };
     try {
       const out: number[][] = new Array(texts.length);
       for (const indexes of planEmbedRequests(texts, this.maxTokensPerRequest)) {
@@ -183,7 +183,8 @@ export class VoyageEmbedder implements Embedder {
       return out;
     } finally {
       // On a failure part-way, this is what Voyage actually billed: 0 if nothing.
-      permit.settle(usage.tokens);
+      // Voyage always reports usage, so none of it is an estimate.
+      permit.settle(usage.tokens, { vectors: usage.vectors, estimatedTokens: 0 });
     }
   }
 
@@ -191,7 +192,7 @@ export class VoyageEmbedder implements Embedder {
   private async embedSplittingOnOverflow(
     texts: string[],
     inputType: EmbedInputType,
-    usage: { tokens: number },
+    usage: { tokens: number; vectors: number },
     apiKey: string,
   ): Promise<number[][]> {
     try {
@@ -205,7 +206,7 @@ export class VoyageEmbedder implements Embedder {
     }
   }
 
-  private async request(texts: string[], inputType: EmbedInputType, usage: { tokens: number }, apiKey: string): Promise<number[][]> {
+  private async request(texts: string[], inputType: EmbedInputType, usage: { tokens: number; vectors: number }, apiKey: string): Promise<number[][]> {
     const res = await fetch(VOYAGE_API_URL, {
       method: 'POST',
       headers: {
@@ -225,6 +226,7 @@ export class VoyageEmbedder implements Embedder {
 
     const data = (await res.json()) as VoyageResponse;
     usage.tokens += data.usage?.total_tokens ?? 0;
+    usage.vectors += data.data.length;
     // Sort by index to preserve original order
     return data.data.sort((a, b) => a.index - b.index).map(d => d.embedding);
   }

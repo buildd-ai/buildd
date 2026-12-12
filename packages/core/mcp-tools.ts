@@ -1025,6 +1025,10 @@ export const recallToolDefinition = {
         type: "number" as const,
         description: "Max results to return. Default: 10.",
       },
+      groupByFile: {
+        type: "boolean" as const,
+        description: "code/docs: one hit per file, extra chunks noted. false = raw chunks.",
+      },
       id: {
         type: "string" as const,
         description: "Direct fetch by memory ID — bypasses ranking; all other params ignored. Accepts the full ID or the 8-char short ID a memory index line shows (m:1a2b3c4d).",
@@ -8575,6 +8579,75 @@ function parseSourcePath(id: string): string | null {
 }
 
 /**
+ * The source file a chunk came from, as a grouping key for recall, or null
+ * when the hit is not file-backed (memory, Living Specs, tasks...).
+ * The namespace is part of the key: a linked docs workspace can hold the same
+ * path as the caller's own.
+ */
+function recallFileKey(r: QueryResult): string | null {
+  if (r.corpus !== 'code' && r.corpus !== 'docs') return null;
+  if (r.sourceType === 'living_spec') return null;
+  const hashIdx = r.id.lastIndexOf('#');
+  const path = r.sourcePath ?? (hashIdx > 0 ? r.id.slice(0, hashIdx) : null);
+  return path ? `${r.namespace}\u0000${path}` : null;
+}
+
+/** `L<start>-<end>` for a chunk, from its metadata or its `path#startLine` id. */
+function recallLineRange(r: QueryResult): string | null {
+  const start = Number(r.metadata?.startLine);
+  const end = Number(r.metadata?.endLine);
+  if (Number.isFinite(start) && start > 0) {
+    return Number.isFinite(end) && end > start ? `L${start}-${end}` : `L${start}`;
+  }
+  const m = /#(\d+)$/.exec(r.id);
+  return m ? `L${m[1]}` : null;
+}
+
+/** Candidates to fetch so a by-file collapse can still fill `limit` distinct files. */
+const RECALL_GROUP_OVERFETCH = 4;
+const RECALL_GROUP_FETCH_CAP = 50;
+
+export interface RecallHit {
+  result: QueryResult;
+  /** Lower-ranked chunks of the same file, collapsed into this hit. */
+  more: QueryResult[];
+}
+
+/**
+ * Collapse ranked recall results to one hit per source file, keeping each
+ * file's best-ranked chunk in its place and the order otherwise unchanged.
+ * Freed slots are filled by the next distinct files further down the ranking.
+ * Hits that are not file-backed pass through untouched.
+ */
+export function groupRecallResultsByFile(results: QueryResult[], limit: number): RecallHit[] {
+  const hits: RecallHit[] = [];
+  const byKey = new Map<string, RecallHit>();
+  for (const r of results) {
+    const key = recallFileKey(r);
+    const existing = key ? byKey.get(key) : undefined;
+    if (existing) {
+      existing.more.push(r);
+      continue;
+    }
+    if (hits.length >= limit) continue;
+    const hit: RecallHit = { result: r, more: [] };
+    hits.push(hit);
+    if (key) byKey.set(key, hit);
+  }
+  return hits;
+}
+
+function formatRecallHit(hit: RecallHit, index: number): string {
+  const block = formatKnowledgeResult(hit.result, index);
+  if (hit.more.length === 0) return block;
+  const n = hit.more.length;
+  const ranges = hit.more.map(recallLineRange).filter((x): x is string => !!x);
+  const rangeStr = ranges.length === n ? `: ${ranges.join(', ')}` : '';
+  const note = `_+${n} more matching chunk${n === 1 ? '' : 's'} in this file${rangeStr} (groupByFile: false returns each chunk)._`;
+  return `${block}\n\n${note}`;
+}
+
+/**
  * Format a single QueryResult into a human-readable block showing corpus, path,
  * timestamps, score breakdown, and lifecycle state.
  * Memory corpus keeps the legacy savedAt/superseded format for backward compat.
@@ -9157,7 +9230,18 @@ export async function handleRecallAction(
   // Filtering happens after retrieval, so over-fetch when a filter is active —
   // otherwise a topK=limit fetch can come back entirely filtered out even when
   // enough matching chunks exist further down the ranking.
-  const fetchTopK = isFiltered ? Math.min(limit * 5, 100) : limit;
+  const filterTopK = isFiltered ? Math.min(limit * 5, 100) : limit;
+  // code/docs hits collapse to one per source file by default, so over-fetch
+  // enough candidates that `limit` distinct files can still come back.
+  const groupByFile = params.groupByFile !== false;
+  const requested = Array.isArray(params.scope) ? (params.scope as string[]) : [(params.scope as string) || 'memory'];
+  const grouping = groupByFile && requested.some(s => s === 'code' || s === 'docs');
+  const fetchTopK = grouping
+    ? Math.max(filterTopK, Math.min(limit * RECALL_GROUP_OVERFETCH, RECALL_GROUP_FETCH_CAP))
+    : filterTopK;
+  const toHits = (rs: QueryResult[]): RecallHit[] => grouping
+    ? groupRecallResultsByFile(rs, limit)
+    : rs.slice(0, limit).map(result => ({ result, more: [] }));
 
   // Multi-scope: fan out concurrently, fuse results with Reciprocal Rank Fusion.
   // Uses k=60 — the same constant as reciprocalRankFusion() in pg-vector-store.ts.
@@ -9188,11 +9272,11 @@ export async function handleRecallAction(
       .sort((a, b) => b.rrf - a.rrf)
       .map(v => v.result);
     if (isFiltered) fused = fused.filter(r => matchesRecallFilters(r, filterParams));
-    fused = fused.slice(0, limit);
+    const fusedHits = toHits(fused);
 
-    if (fused.length === 0) return text(`No knowledge found for: "${query}"${filterNote}${failureNote}`);
-    const formatted = fused.map((r, i) => formatKnowledgeResult(r, i)).join('\n\n---\n\n');
-    return text(`Found ${fused.length} result(s)${filterNote}:\n\n${formatted}${failureNote}`);
+    if (fusedHits.length === 0) return text(`No knowledge found for: "${query}"${filterNote}${failureNote}`);
+    const formatted = fusedHits.map((h, i) => formatRecallHit(h, i)).join('\n\n---\n\n');
+    return text(`Found ${fusedHits.length} result(s)${filterNote}:\n\n${formatted}${failureNote}`);
   }
 
   // Single scope — original path (unchanged).
@@ -9252,10 +9336,10 @@ export async function handleRecallAction(
     const raw = await queryCorpus(ks, ctx, scope, ns, { text: query, mode, topK: fetchTopK });
     results = raw.filter(r => r.isCurrent !== false);
     if (isFiltered) results = results.filter(r => matchesRecallFilters(r, filterParams));
-    results = results.slice(0, limit);
   }
+  const hits = toHits(results);
 
-  if (results.length === 0) {
+  if (hits.length === 0) {
     if (scope === 'code' || scope === 'docs') {
       // Empty results don't mean an empty index: the session hint counts the
       // same namespace, so only claim "no index" when that count is zero.
@@ -9273,9 +9357,9 @@ export async function handleRecallAction(
     return text(`No knowledge found for: "${query}"${filterNote}`);
   }
 
-  const formatted = results.map((r, i) => formatKnowledgeResult(r, i)).join('\n\n---\n\n');
+  const formatted = hits.map((h, i) => formatRecallHit(h, i)).join('\n\n---\n\n');
 
-  return text(`Found ${results.length} result(s)${filterNote}:\n\n${formatted}`);
+  return text(`Found ${hits.length} result(s)${filterNote}:\n\n${formatted}`);
 }
 
 // ── learn — write ─────────────────────────────────────────────────────────────
