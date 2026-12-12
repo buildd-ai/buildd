@@ -998,8 +998,10 @@ export interface TaskEvidence {
 /**
  * `fix_check_still_red`: a CI-fix attempt reported success while the check it
  * was sent to fix was still red (or not yet green) on the PR head.
+ * `fix_head_unchanged`: a review or CI fix attempt completed with the PR head
+ * still at the commit it was filed for: it pushed nothing (apps/web/src/lib/fix-no-change.ts).
  */
-export type TaskMismatchKind = 'pushed_without_diff' | 'success_with_red_check' | 'last_command_failed' | 'fix_check_still_red';
+export type TaskMismatchKind = 'pushed_without_diff' | 'success_with_red_check' | 'last_command_failed' | 'fix_check_still_red' | 'fix_head_unchanged';
 
 /** One claim the task made that its own record contradicts. */
 export interface TaskMismatch {

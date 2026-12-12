@@ -87,6 +87,18 @@ SELECT ${SELECT_COLS} FROM knowledge_namespaces WHERE namespace = ${namespace}`)
   return rows[0] ? rowToSpace(rows[0]) : null;
 }
 
+/**
+ * A workspace's own namespaces (`{workspaceId}:{corpus}`), corpus order. One
+ * read of `knowledge_namespaces`, for the knowledge-health report. A workspace
+ * id that is not a UUID has none (and costs no query).
+ */
+export async function listWorkspaceNamespaceSpaces(workspaceId: string, exec: SpaceExec): Promise<NamespaceSpace[]> {
+  if (!UUID_RE.test(workspaceId)) return [];
+  const rows = rowsOf(await exec(sql`-- knowledge:namespaces_for_workspace
+SELECT ${SELECT_COLS} FROM knowledge_namespaces WHERE namespace LIKE ${`${workspaceId}:%`} ORDER BY namespace`));
+  return rows.map(rowToSpace);
+}
+
 const same = (space: NamespaceSpace, e: SpaceEmbedder) => space.model === e.model && space.dimensions === e.dimensions;
 
 /**

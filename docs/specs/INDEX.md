@@ -37,7 +37,7 @@ Canonical source of truth is [../SPEC.md](../SPEC.md); these are per-capability 
   Every chat turn, task claim and server inference call MUST run at or below the most restrictive applicable team, workspace, admin-member and personal tier maximum, refusing explicit requests above it with policy_denied.
 - [Usage & Cost Accounting](./usage-and-cost-accounting.md) · @max — verified 2026-10-15
   Worker usage MUST be recorded only from the worker's own report and attributed to one task, team-month and provider pool, and a budget-blocked claim MUST answer budget_exhausted with a reset time, not race_lost.
-- [Voyage Spend Guard](./voyage-spend-guard.md) · @max — verified 2026-11-11
+- [Voyage Spend Guard](./voyage-spend-guard.md) · @max — verified 2026-12-12
   Every Voyage call MUST pass one guard at the client boundary that picks the team's own key or the plan's platform allowance, records the usage, and degrades to lexical-only retrieval when denied.
 
 ### integrations (6)

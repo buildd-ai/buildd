@@ -54,7 +54,7 @@ mock.module('@buildd/core/db', () => ({
 
 // Reclaim is stubbed so this suite tests the route's wiring, not the reclaim
 // decision table (covered in apps/web/src/lib/knowledge-ingest-lease.test.ts).
-let reclaimSummary = { scanned: 0, requeued: [] as string[], parked: [] as string[], escalated: [] as string[], stalled: [] as any[], raceLost: 0 };
+let reclaimSummary = { scanned: 0, requeued: [] as string[], parked: [] as string[], escalated: [] as string[], stalled: [] as any[], recovered: [] as string[], recoveryDeferred: [] as string[], raceLost: 0 };
 const mockReclaim = mock(async () => {
   callLog.push('reclaim');
   return reclaimSummary;
@@ -98,7 +98,7 @@ describe('POST /api/knowledge/ingest-jobs/claim', () => {
     updateCalls = [];
     claimResults = [];
     callLog = [];
-    reclaimSummary = { scanned: 0, requeued: [], parked: [], escalated: [], stalled: [], raceLost: 0 };
+    reclaimSummary = { scanned: 0, requeued: [], parked: [], escalated: [], stalled: [], recovered: [] as string[], recoveryDeferred: [] as string[], raceLost: 0 };
     mockReclaim.mockClear();
     disabledWorkspaces = new Set();
     codeOffWorkspaces = new Set();
@@ -235,7 +235,7 @@ describe('POST /api/knowledge/ingest-jobs/claim', () => {
 
   it('C12: a job wedged in running by a dead runner is claimable in the same poll', async () => {
     // Reclaim requeues it, so the candidate scan in this very request sees it.
-    reclaimSummary = { scanned: 1, requeued: ['job-wedged'], parked: [], escalated: [], stalled: [], raceLost: 0 };
+    reclaimSummary = { scanned: 1, requeued: ['job-wedged'], parked: [], escalated: [], stalled: [], recovered: [] as string[], recoveryDeferred: [] as string[], raceLost: 0 };
     queuedJobs = [
       { id: 'job-wedged', workspaceId: 'ws-1', repo: 'test-org/test-repo', status: 'queued', scope: 'full', attempts: 1 },
     ];
@@ -275,6 +275,8 @@ describe('POST /api/knowledge/ingest-jobs/claim', () => {
       parked: [],
       escalated: [],
       stalled: [{ id: 'job-nobody', workspaceId: 'ws-1', repo: 'test-org/other', scope: 'full', ageMs: 9_000_000 }],
+      recovered: [],
+      recoveryDeferred: [],
       raceLost: 0,
     };
     const res = await POST(createRequest({ repos: ['test-org/test-repo'] }));
@@ -282,5 +284,15 @@ describe('POST /api/knowledge/ingest-jobs/claim', () => {
     expect(data.job).toBeNull();
     expect(data.stalled.length).toBe(1);
     expect(data.stalled[0].id).toBe('job-nobody');
+  });
+
+  it('reports parked lost diffs it re-enqueued a full ingest for', async () => {
+    reclaimSummary = {
+      scanned: 0, requeued: [], parked: [], escalated: [], stalled: [],
+      recovered: ['job-parked-diff'], recoveryDeferred: [], raceLost: 0,
+    };
+    const res = await POST(createRequest({ repos: ['test-org/test-repo'] }));
+    const data = await res.json();
+    expect(data.recovered).toEqual(['job-parked-diff']);
   });
 });

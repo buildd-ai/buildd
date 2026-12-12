@@ -11,12 +11,13 @@ export {
 } from './cards';
 export type { TaskCardInput, SessionCardInput, PrCardInput, ArtifactCardInput, PlanCardInput } from './cards';
 export { PgVectorStore, buildNamespace, reciprocalRankFusion } from './pg-vector-store';
-export { resolveNamespaceSpace, readNamespaceSpace, listNamespacesToReembed, markReembed, requestReembedForTeam, resetNamespaceSpaceCache } from './namespace-space';
+export { resolveNamespaceSpace, readNamespaceSpace, listWorkspaceNamespaceSpaces, listNamespacesToReembed, markReembed, requestReembedForTeam, resetNamespaceSpaceCache } from './namespace-space';
 export { LocalRunnerEmbedder, REEMBED_CALLER } from './local-runner-embedder';
 export type { NamespaceSpace, SpaceEmbedder, SpaceResolution } from './namespace-space';
 export { VoyageEmbedder, getVoyageEmbedder } from './voyage-embedder';
 export { VoyageReranker, getVoyageReranker, applyRerank, clearsScoreFloor } from './reranker';
 export { getVoyageGuard, getWorkspaceVoyageBudget } from './voyage-guard';
+export { getWorkspaceEmbeddingStatus, scopeVoyageBudgetToEmbedding, describeEmbeddingConfig, summarizeReembed } from './embedding-status';
 export type { VoyageCall, VoyageGuard, VoyagePermit, VoyageBudgetStatus } from './voyage-guard';
 export { chunkText, chunkMarkdown, chunkCode, chunkCodeSymbols } from './chunker';
 export { chunkPrDiff, chunkPrDiffFile, splitPatchHunks, PR_DIFF_CHUNK_OPTIONS } from './pr-diff-chunker';
@@ -86,6 +87,13 @@ export {
   ALL_CORPORA,
   DEFAULT_STALE_AFTER_DAYS,
 } from './health';
+export {
+  parkedRecoveryState,
+  isParkedLostDiff,
+  PARKED_RECOVERY_WAIT_MS,
+  MAX_PARKED_RECOVERY_ATTEMPTS,
+} from './ingest-recovery';
+export type { ParkedRecoveryState } from './ingest-recovery';
 export type {
   KnowledgeHealth,
   CorpusStat,

@@ -38,6 +38,7 @@ deciding whether to step in, so every rule below comes down to two things:
 | fix still unclaimed past the threshold (maintenance sweep) | `fix_waiting_runner` | ○ CI fix N of M queued · waiting for a runner since <time> | none |
 | worker claimed the same fix again | `fix_started` (repeat) | Retrying fix N of M · previous run failed: <reason> | spinner |
 | fix task finished | `fix_ended` | ○ Fix N of M finished · waiting on checks (or `ended · failed: <reason>`, `ended · run 2 · failed before starting: <reason>`) | none |
+| fix task finished, PR head where it started (legacy) | `fix_no_change` | ○ Fix N of M made no change (agent summary in a note; the next fix or escalation follows as its own row) | none |
 | approved, auto-merge pending | `review_approved` | ✓ Approved · merging once checks pass | none |
 | approved, human merges | `review_approved_awaiting_human` | ✓ Approved · ready to merge | none |
 | needs a human | `review_escalated`, `review_failed`, `human_review_required`, `ci_exhausted` | ⚑ … · needs a human | none |
@@ -125,7 +126,7 @@ Use these words and no synonyms. They match the dashboard (`CondensedTimeline`,
 `PrStatusLine`): lowercase after the first word, `·` as the only separator.
 
 review queued · re-review queued · reviewing · re-reviewing · changes requested · queued · still queued · fixing ·
-retrying · finished · ended · failed before starting · pushed · waiting for a runner ·
+retrying · finished · made no change · ended · failed before starting · pushed · waiting for a runner ·
 waiting for an agent · waiting on checks · approved · ready to merge ·
 needs a human · merged · closed without merging
 

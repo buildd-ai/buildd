@@ -2,13 +2,13 @@
 title: Voyage Spend Guard
 status: active
 owner: max
-last_verified: 2026-11-11
+last_verified: 2026-12-12
 summary: Every Voyage call MUST pass one guard at the client boundary that picks the team's own key or the plan's platform allowance, records the usage, and degrades to lexical-only retrieval when denied.
 domain: billing
 surfaces: [packages/core/voyage-budget.ts, packages/core/knowledge-store/voyage-guard.ts, packages/core/knowledge-store/voyage-embedder.ts, packages/core/knowledge-store/reranker.ts]
 related: [knowledge-store-retrieval, knowledge-ingest-pipeline, pluggable-knowledge-store]
 keywords: [voyage, BYOK, openai_compat, embedding endpoint, unmetered, voyage_api_key, fair use, embedding spend, rerank tokens, usage.total_tokens, VOYAGE_BUDGET_ENFORCED, voyage_usage_monthly, voyage_usage_daily, lexical fallback, budgetFallback, MAX_FULL_INGEST_BYTES]
-verified_by: [packages/core/__tests__/embedding-prices.test.ts, apps/web/src/lib/team-embedding-usage.test.ts, packages/core/__tests__/voyage-budget.test.ts, packages/core/__tests__/voyage-guard.test.ts, packages/core/__tests__/voyage-client-boundary.test.ts, packages/core/__tests__/voyage-spend-store.test.ts, packages/core/__tests__/knowledge-ingest-filter.test.ts, packages/core/__tests__/knowledge-full-ingest.test.ts, packages/core/__tests__/openai-compatible-embedder.test.ts]
+verified_by: [packages/core/__tests__/embedding-prices.test.ts, apps/web/src/lib/team-embedding-usage.test.ts, packages/core/__tests__/knowledge-embedding-status.test.ts, packages/core/__tests__/voyage-budget.test.ts, packages/core/__tests__/voyage-guard.test.ts, packages/core/__tests__/voyage-client-boundary.test.ts, packages/core/__tests__/voyage-spend-store.test.ts, packages/core/__tests__/knowledge-ingest-filter.test.ts, packages/core/__tests__/knowledge-full-ingest.test.ts, packages/core/__tests__/openai-compatible-embedder.test.ts]
 supersedes: []
 # Structural conformance only; passing does not certify every prose invariant.
 assertions:
@@ -101,8 +101,14 @@ own key is not counted against any allowance.
   `GET /api/workspaces/[id]/knowledge-health` returns `voyageBudget`, and the
   workspace knowledge panel shows a notice from 80% used, or that the plan is
   keyword-only. Ingest job stats carry `chunksLexicalOnly`. A Free refusal writes
-  nothing: it is that team's normal state, on the query path.
-  The same response carries `embeddingUsage` (`TeamEmbeddingUsage`): the
+  nothing: it is that team's normal state, on the query path. The budget applies
+  only to a workspace whose effective embedding provider is Voyage: for any
+  other it is `applies: false`, `state: 'not_applicable'`, with no notice. The
+  same response's `embedding` names that provider, model and size (resolved as
+  the embedder resolves it), whether its credential is present (never the
+  credential) and the namespaces' re-embed state
+  (`packages/core/knowledge-store/embedding-status.ts`).
+  It also carries `embeddingUsage` (`TeamEmbeddingUsage`): the
   team's embed tokens, requests, vectors and estimated cost for the last 1, 7
   and 30 UTC days, and the last 30 days by provider, model and whose key paid
   (`buildd`, `team`, `none`, `unknown`). Cost is an estimate from the list
