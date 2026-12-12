@@ -8,6 +8,7 @@ import { requestingPerson } from '@/lib/request-person';
 import { proposalWhere } from './proposals';
 import type { SpecExplanation } from '@buildd/spec-contract/explanation';
 import { fail, reach, type SpecCaller, type SpecError } from './store';
+import { foldAbsorbed, type AbsorbedSpec } from './approval-absorbed';
 
 /**
  * Awaiting your approval (Living Spec b7fc9316, R-1, R-7, R-9, R-10): the
@@ -104,11 +105,16 @@ export interface AwaitingApprovalRow {
   /** The decision the author needs, from the head's explanation; null when none was asked. */
   question: string | null;
   proposedAt: string;
+  /** The live specs the head names in `replaces`. */
+  replaces: string[];
+  /** Waiting specs this head absorbs (approval-absorbed.ts): shown under this row, retired when it is approved. */
+  absorbs: AbsorbedSpec[];
 }
 
 /**
  * Every spec this person may approve whose head waits on a decision, newest
- * proposal first.
+ * proposal first. A waiting spec that another waiting head replaces is folded
+ * under that row (approval-absorbed.ts), not listed as a decision of its own.
  */
 export async function listAwaitingApproval(userId: string): Promise<AwaitingApprovalRow[]> {
   const ws = await approverWorkspaces(userId);
@@ -116,16 +122,16 @@ export async function listAwaitingApproval(userId: string): Promise<AwaitingAppr
   const names = new Map(ws.map((w) => [w.id, w.name]));
 
   const rows = rowsOf<{
-    id: string; title: string; workspace_id: string; head_revision: number; approved_revision: number | null; version: number; content_hash: string; author_kind: string; author_name: string | null; change_summary: string | null; explanation_summary: string | null; explanation: SpecExplanation | null; body_artifact_id: string; explanation_question: string | null; created_at: string | Date; }>(await db.execute(sql`
+    id: string; title: string; workspace_id: string; head_revision: number; approved_revision: number | null; version: number; content_hash: string; author_kind: string; author_name: string | null; change_summary: string | null; explanation_summary: string | null; explanation: SpecExplanation | null; body_artifact_id: string; explanation_question: string | null; created_at: string | Date; replaces: unknown; }>(await db.execute(sql`
     SELECT specs.id, specs.title, specs.workspace_id, specs.head_revision, specs.approved_revision, specs.version,
-      r.content_hash, r.author_kind, coalesce(nullif(trim(u.name), ''), u.email) AS author_name, r.change_summary, r.explanation->>'summary' AS explanation_summary, r.explanation, specs.body_artifact_id, r.explanation->>'question' AS explanation_question, r.created_at
+      r.content_hash, r.author_kind, coalesce(nullif(trim(u.name), ''), u.email) AS author_name, r.change_summary, r.explanation->>'summary' AS explanation_summary, r.explanation, specs.body_artifact_id, r.explanation->>'question' AS explanation_question, r.created_at, r.replaces
     FROM specs
     JOIN spec_revisions r ON r.spec_id = specs.id AND r.revision = specs.head_revision
     LEFT JOIN users u ON r.author_kind = 'user' AND u.id::text = r.author_id
     WHERE ${inArray(specs.workspaceId, ws.map((w) => w.id))} AND ${awaitingApprovalWhere()}
     ORDER BY r.created_at DESC, specs.id`));
-  return rows.map((r) => ({
-    specId: r.id, title: r.title, workspaceId: r.workspace_id, workspaceName: names.get(r.workspace_id) ?? '', headRevision: Number(r.head_revision), approvedRevision: r.approved_revision == null ? null : Number(r.approved_revision), version: Number(r.version), contentHash: r.content_hash, author: r.author_kind === 'user' ? (r.author_name ?? 'a person') : 'an agent', changeSummary: r.change_summary, explanationSummary: r.explanation_summary?.trim() || null, explanation: r.explanation ?? null, bodyArtifactId: r.body_artifact_id, revisionsCovered: Number(r.head_revision) - (r.approved_revision == null ? 0 : Number(r.approved_revision)), question: r.explanation_question?.trim() || null, proposedAt: new Date(r.created_at).toISOString(), }));
+  return foldAbsorbed(rows.map((r) => ({
+    specId: r.id, title: r.title, workspaceId: r.workspace_id, workspaceName: names.get(r.workspace_id) ?? '', headRevision: Number(r.head_revision), approvedRevision: r.approved_revision == null ? null : Number(r.approved_revision), version: Number(r.version), contentHash: r.content_hash, author: r.author_kind === 'user' ? (r.author_name ?? 'a person') : 'an agent', changeSummary: r.change_summary, explanationSummary: r.explanation_summary?.trim() || null, explanation: r.explanation ?? null, bodyArtifactId: r.body_artifact_id, revisionsCovered: Number(r.head_revision) - (r.approved_revision == null ? 0 : Number(r.approved_revision)), question: r.explanation_question?.trim() || null, proposedAt: new Date(r.created_at).toISOString(), replaces: Array.isArray(r.replaces) ? r.replaces.filter((x): x is string => typeof x === 'string') : [], })));
 }
 
 async function countWhere(where: SQL): Promise<number> {
