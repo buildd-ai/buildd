@@ -632,6 +632,14 @@ mock.module('@/lib/pr-review-request', () => ({
   listWorkspaceRoles: mockListWorkspaceRoles,
 }));
 
+// A branch left with no diff against its base: the decision is covered in
+// lib/pr-branch-matches-base.test.ts; here only the webhook's wiring.
+const mockSurfaceBranchMatchesBase = mock((_input: any, _deps: any) => Promise.resolve({ outcome: 'no_match', goodSha: null, cancelledTaskIds: [] } as any));
+mock.module('@/lib/pr-branch-matches-base', () => ({
+  surfaceBranchMatchesBase: mockSurfaceBranchMatchesBase,
+  defaultBranchMatchesBaseDeps: (p: any) => ({ __deps: p }),
+}));
+
 const mockSchedulePrScopeReconcile = mock((_input: any) => {});
 mock.module('@/lib/pr-scope-reconcile-trigger', () => ({
   schedulePrScopeReconcile: mockSchedulePrScopeReconcile,
@@ -2923,6 +2931,50 @@ describe('POST /api/github/webhook', () => {
       // PR files fetch (safety rails) — empty diff passes the line budget
       mockGithubApi.mockReturnValue(Promise.resolve([]));
     }
+
+    describe('a branch that now matches its base', () => {
+      const BASE = 'b'.repeat(40);
+      const GOOD = 'a'.repeat(40);
+
+      it('on synchronize of a tracked PR: hands the push\'s before sha, head, base and commit count over', async () => {
+        mockSurfaceBranchMatchesBase.mockClear();
+        mockWorkersFindFirst.mockReturnValue({ id: 'w1', taskId: 't1', workspaceId: 'ws1', branch: 'buildd/abc12345-fix' });
+        const res = await POST(createWebhookRequest('pull_request', makePullRequestPayload({
+          top: { action: 'synchronize', before: GOOD, after: BASE },
+          pull_request: { head: { ref: 'buildd/abc12345-fix', sha: BASE }, base: { ref: 'dev', sha: BASE }, commits: 0 },
+        })));
+        expect(res.status).toBe(200);
+        expect(mockSurfaceBranchMatchesBase).toHaveBeenCalledTimes(1);
+        const [input, deps] = mockSurfaceBranchMatchesBase.mock.calls[0] as any[];
+        expect(input).toMatchObject({
+          repoFullName: 'test-org/test-repo', prNumber: 7, branch: 'buildd/abc12345-fix',
+          headSha: BASE, baseSha: BASE, baseRef: 'dev', commits: 0, before: GOOD, closed: false,
+          workspaceId: 'ws1', ownerTaskId: 't1',
+        });
+        expect(deps.__deps).toMatchObject({ installationId: 5000, repoFullName: 'test-org/test-repo', prNumber: 7 });
+      });
+
+      it('on an unmerged close of a tracked PR: checks it as closed', async () => {
+        mockSurfaceBranchMatchesBase.mockClear();
+        mockWorkersFindFirst.mockReturnValue({ id: 'w1', taskId: 't1', workspaceId: 'ws1', task: null });
+        await POST(createWebhookRequest('pull_request', makePullRequestPayload({
+          top: { action: 'closed' },
+          pull_request: { merged: false, head: { ref: 'buildd/abc12345-fix', sha: BASE }, base: { ref: 'dev', sha: BASE }, commits: 0 },
+        })));
+        expect(mockSurfaceBranchMatchesBase).toHaveBeenCalledTimes(1);
+        expect((mockSurfaceBranchMatchesBase.mock.calls[0] as any[])[0]).toMatchObject({ closed: true, before: null });
+      });
+
+      it('never on a merge, and never for a PR buildd does not track', async () => {
+        mockSurfaceBranchMatchesBase.mockClear();
+        mockWorkersFindFirst.mockReturnValue({ id: 'w1', taskId: 't1', workspaceId: 'ws1', task: null });
+        await POST(createWebhookRequest('pull_request', makePullRequestPayload({ top: { action: 'closed' }, pull_request: { merged: true } })));
+        mockWorkersFindFirst.mockReturnValue(null);
+        await POST(createWebhookRequest('pull_request', makePullRequestPayload({ top: { action: 'synchronize', before: GOOD } })));
+        await POST(createWebhookRequest('pull_request', makePullRequestPayload({ top: { action: 'closed' } })));
+        expect(mockSurfaceBranchMatchesBase).not.toHaveBeenCalled();
+      });
+    });
 
     // Regression: worker lookups used to match on prNumber alone. PR numbers are
     // unique per repo, not globally — buildd-ai/buildd#146 and maxjacu/sibling-app#146
