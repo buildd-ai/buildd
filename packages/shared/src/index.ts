@@ -41,4 +41,4 @@ export * from './pg-errors';
 export * from './canonical-json';
 export * from './local-runner';
 export * from './model-relay';
-export * from './knowledge-embedding';
+export * from './vector-index-status';
