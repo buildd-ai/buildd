@@ -27,3 +27,9 @@ describe('embedding price table (estimates)', () => {
     expect(embeddingPriceTable({ VOYAGE_PRICE_TABLE: 'not json' })).toEqual({ ...EMBEDDING_PRICES_PER_1M });
   });
 });
+
+describe('OpenRouter embedding models', () => {
+  it('prices qwen/qwen3-embedding-8b by its routed id', () => {
+    expect(embeddingPricePer1M('qwen/qwen3-embedding-8b', embeddingPriceTable({}))).toBe(0.01);
+  });
+});

@@ -26,6 +26,8 @@ export const EMBEDDING_PRICES_PER_1M: Readonly<EmbeddingPriceTable> = Object.fre
   'text-embedding-3-small': 0.02,
   'text-embedding-3-large': 0.13,
   'text-embedding-ada-002': 0.1,
+  // OpenRouter (openrouter.ai/models?output_modalities=embeddings)
+  'qwen/qwen3-embedding-8b': 0.01,
 });
 
 /** The built-in table with VOYAGE_PRICE_TABLE's positive numbers on top. Malformed JSON: the built-in table. */
