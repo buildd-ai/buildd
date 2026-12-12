@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'bun:test';
 import {
   CREDENTIAL_HOLD_BUDGET,
+  holdPassesAccount,
   isActivelyHeld,
   planCredentialHold,
   readCredentialHold,
@@ -51,6 +52,58 @@ describe('planCredentialHold', () => {
     const first = planCredentialHold({ context: {}, credential: CRED, now: NOW });
     const other = planCredentialHold({ context: first.context, credential: { ...CRED, credentialKey: 'secret:s1' }, now: NOW });
     expect(other.hold.attempts).toBe(1);
+  });
+});
+
+describe("a runner's own login: other runners carry the task", () => {
+  const ACC_2 = { credentialKey: 'account:acc-2', shared: false, label: 'the Claude login on runner "desktop"' };
+
+  it('records the failed runner login and lets every other account past the floor', () => {
+    const { context, hold } = planCredentialHold({ context: {}, credential: CRED, now: NOW });
+    expect(hold.failedAccountKeys).toEqual(['account:acc-1']);
+    expect(holdPassesAccount(context, 'acc-1')).toBe(false);
+    expect(holdPassesAccount(context, 'acc-2')).toBe(true);
+  });
+
+  it('an exhausted hold on one runner login still lets another runner claim (the week-long floor case)', () => {
+    let ctx: Record<string, unknown> = {};
+    for (let i = 0; i < CREDENTIAL_HOLD_BUDGET; i++) ctx = planCredentialHold({ context: ctx, credential: CRED, now: NOW }).context;
+    expect(readCredentialHold(ctx)!.exhausted).toBe(true);
+    expect(holdPassesAccount(ctx, 'acc-2')).toBe(true);
+    expect(holdPassesAccount(ctx, 'acc-1')).toBe(false);
+  });
+
+  it('a second broken runner login is added, so the two cannot pass the task back and forth with no floor', () => {
+    const first = planCredentialHold({ context: {}, credential: CRED, now: NOW });
+    const second = planCredentialHold({ context: first.context, credential: ACC_2, now: NOW });
+    expect(second.hold.attempts).toBe(1); // a new episode on a new credential
+    expect(second.hold.failedAccountKeys).toEqual(['account:acc-1', 'account:acc-2']);
+    expect(holdPassesAccount(second.context, 'acc-1')).toBe(false);
+    expect(holdPassesAccount(second.context, 'acc-2')).toBe(false);
+    expect(holdPassesAccount(second.context, 'acc-3')).toBe(true);
+  });
+
+  it('a released hold starts the list over', () => {
+    const first = planCredentialHold({ context: {}, credential: CRED, now: NOW });
+    const again = planCredentialHold({ context: releasedHoldContext(first.context, NOW, 'test'), credential: ACC_2, now: NOW });
+    expect(again.hold.failedAccountKeys).toEqual(['account:acc-2']);
+  });
+
+  it('a stored credential Buildd holds is not a per-runner login: nobody passes its floor', () => {
+    const { context, hold } = planCredentialHold({ context: {}, credential: { ...CRED, credentialKey: 'secret:s1', shared: true }, now: NOW });
+    expect(hold.failedAccountKeys).toBeUndefined();
+    expect(holdPassesAccount(context, 'acc-2')).toBe(false);
+  });
+
+  it('no hold, or a released one, passes nobody (the ordinary floor applies)', () => {
+    expect(holdPassesAccount({}, 'acc-2')).toBe(false);
+    const { context } = planCredentialHold({ context: {}, credential: CRED, now: NOW });
+    expect(holdPassesAccount(releasedHoldContext(context, NOW, 'test'), 'acc-2')).toBe(false);
+  });
+
+  it('the sentence says another runner can take it', () => {
+    const { context } = planCredentialHold({ context: {}, credential: CRED, now: NOW });
+    expect(taskRecoverySentence(context)).toContain('another runner');
   });
 });
 
