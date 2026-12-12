@@ -822,10 +822,14 @@ async function handlePullRequestEvent(event: {
     mergeable?: boolean | null;
     additions?: number;
     deletions?: number;
+    /** Commits ahead of the base: 0 means the branch now matches it. */
+    commits?: number;
   };
   installation?: { id: number };
   repository: { full_name: string; default_branch?: string };
   changes?: { base?: { ref?: { from?: string } } };
+  /** On `synchronize`: the head this push replaced. */
+  before?: string | null;
   /** Who acted: on `closed`, who closed the PR (`type` is `User` or `Bot`). */
   sender?: { login?: string | null; type?: string | null } | null;
 }) {
@@ -1109,7 +1113,10 @@ async function handlePullRequestEvent(event: {
           type: 'pr.synchronized',
           installationId: event.installation.id,
           repoFullName: repository.full_name,
-          pr: { number: pr.number, headSha: pr.head.sha, htmlUrl: pr.html_url, baseRef: pr.base?.ref ?? null, body: pr.body ?? null, draft: !!pr.draft },
+          pr: {
+            number: pr.number, headSha: pr.head.sha, htmlUrl: pr.html_url, baseRef: pr.base?.ref ?? null, body: pr.body ?? null, draft: !!pr.draft,
+            headRef: pr.head.ref ?? null, baseSha: pr.base?.sha ?? null, commits: pr.commits ?? null, before: event.before ?? null,
+          },
           worker: { id: openWorker.id, workspaceId: openWorker.workspaceId, taskId: openWorker.taskId ?? null, branch: openWorker.branch },
         });
       }
@@ -1431,6 +1438,10 @@ async function handlePullRequestEvent(event: {
       headSha: pr.head.sha,
       repoFullName: repository.full_name,
       installationId: event.installation?.id ?? null,
+      headRef: pr.head?.ref ?? null,
+      baseRef: pr.base?.ref ?? null,
+      baseSha: pr.base?.sha ?? null,
+      commits: pr.commits ?? null,
     });
     return;
   }
