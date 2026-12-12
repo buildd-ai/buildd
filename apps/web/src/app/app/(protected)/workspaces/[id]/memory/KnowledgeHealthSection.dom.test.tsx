@@ -121,3 +121,25 @@ describe('KnowledgeHealthSection: embeddings', () => {
     expect(line?.textContent).toContain('Re-embed pending');
   });
 });
+
+describe('KnowledgeHealthSection: lost diff job', () => {
+  const lost = {
+    repo: 'org/repo', sha: 'abcdef123', status: 'error', scope: 'diff', trigger: 'pr_merged',
+    prNumber: 3, finishedAt: new Date().toISOString(), createdAt: new Date().toISOString(),
+    error: 'diff ingest job was never executed (webhook background run lost) — parked; a full ingest will recover it',
+  };
+
+  it('pending recovery reads as such, not as a red error', async () => {
+    serve({ health: health({ lastIngestByRepo: [{ ...lost, recovery: 'pending' }] }), voyageBudget: null, ingest: { enabled: true, skippedJobs: 0 } });
+    await render();
+    expect(host.textContent).toContain('pending recovery');
+    expect(host.querySelector('.text-status-error')).toBeNull();
+  });
+
+  it('once recovery gave up it is an error again', async () => {
+    serve({ health: health({ lastIngestByRepo: [{ ...lost, recovery: 'exhausted' }] }), voyageBudget: null, ingest: { enabled: true, skippedJobs: 0 } });
+    await render();
+    expect(host.textContent).not.toContain('pending recovery');
+    expect(host.querySelector('.text-status-error')?.textContent).toBe('error');
+  });
+});

@@ -256,8 +256,15 @@ A row still `running` past its lease had its executor die. Reclaim requeues it
 (`attempts + 1`) and, past `MAX_INGEST_ATTEMPTS`, parks it in `error` — which the
 idempotency predicate (`status != 'error'`) excludes, so a redelivery can enqueue
 a fresh job. A lost `diff` job additionally escalates to a `full` job, which
-recovers the file contents at that sha (the PR's own `pr`-corpus diff chunks are
-not recoverable). Legacy rows with a NULL lease stay governed by `started_at`.
+recovers the file contents (the PR's own `pr`-corpus diff chunks are not
+recoverable). That insert yields to a full job already holding the repo's slot,
+so the parked diff row is also swept (`sweepParkedLostDiffs`): after
+`PARKED_RECOVERY_WAIT_MS`, with no queued/running full job for the repo and none
+done since the row was created, a full job at HEAD is enqueued, up to
+`MAX_PARKED_RECOVERY_ATTEMPTS` tries counted in the parked row's `attempts`.
+Knowledge health reports such a row with `recovery: 'pending'` (or
+`'exhausted'` once it stops trying). Legacy rows with a NULL lease stay governed
+by `started_at`.
 
 Reclaim runs inline on live paths — the runner claim poll, the manual enqueue
 route, and the merged-PR webhook — deliberately **not** from a cron, since a

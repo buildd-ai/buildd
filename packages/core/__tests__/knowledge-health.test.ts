@@ -261,4 +261,28 @@ describe('getKnowledgeHealth', () => {
     const health = await getKnowledgeHealth('ws-1', { db: mockDb });
     expect(health.lastIngestByRepo.map((r) => r.repo)).toEqual(['org/new', 'org/old']);
   });
+
+  it('shows a parked lost diff job as pending recovery, not a plain error', async () => {
+    responder = (text) => {
+      if (text.includes('DISTINCT ON (repo)')) {
+        return {
+          rows: [
+            { repo: 'org/lost', sha: 's1', status: 'error', scope: 'diff', trigger: 'pr_merged', pr_number: 7, finished_at: '2026-07-01T00:00:00Z', created_at: '2026-07-01T00:00:00Z', attempts: 0, error: 'diff ingest job was never executed (webhook background run lost) — parked; a full ingest will recover it' },
+            { repo: 'org/given-up', sha: 's2', status: 'error', scope: 'diff', trigger: 'pr_merged', pr_number: 8, finished_at: '2026-06-01T00:00:00Z', created_at: '2026-06-01T00:00:00Z', attempts: 3, error: 'diff ingest job was never executed (webhook background run lost)' },
+            { repo: 'org/broken', sha: 's3', status: 'error', scope: 'full', trigger: 'manual', pr_number: null, finished_at: '2026-05-01T00:00:00Z', created_at: '2026-05-01T00:00:00Z', attempts: 0, error: 'clone failed' },
+          ],
+        };
+      }
+      return { rows: [] };
+    };
+
+    const health = await getKnowledgeHealth('ws-1', { db: mockDb });
+    const byRepo = Object.fromEntries(health.lastIngestByRepo.map((r) => [r.repo, r]));
+    expect(byRepo['org/lost'].recovery).toBe('pending');
+    expect(byRepo['org/given-up'].recovery).toBe('exhausted');
+    expect(byRepo['org/broken'].recovery).toBeNull();
+    // The query must read attempts, or the state can't be derived.
+    const jobsSql = executed.find((e) => e.text.includes('DISTINCT ON (repo)'))!.text;
+    expect(jobsSql).toContain('attempts');
+  });
 });

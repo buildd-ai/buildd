@@ -22,6 +22,8 @@ interface LastIngestJob {
   finishedAt: string | null;
   createdAt: string | null;
   error: string | null;
+  /** A lost diff job the reclaim sweep will recover by itself, or gave up on. */
+  recovery?: 'pending' | 'exhausted' | null;
 }
 
 interface KnowledgeHealth {
@@ -66,6 +68,17 @@ interface Props {
 /** A job closed because indexing was off reads as skipped, not as a failure. */
 function isSkippedJob(job: LastIngestJob): boolean {
   return job.status === 'error' && job.error === 'ingest_disabled';
+}
+
+/** A lost diff job that a full ingest will recover without anyone acting. */
+function isPendingRecovery(job: LastIngestJob): boolean {
+  return job.recovery === 'pending';
+}
+
+function jobStatusLabel(job: LastIngestJob): string {
+  if (isSkippedJob(job)) return 'skipped';
+  if (isPendingRecovery(job)) return 'pending recovery';
+  return job.status;
 }
 
 const FRESHNESS_META: Record<
@@ -260,12 +273,13 @@ export default function KnowledgeHealthSection({ workspaceId }: Props) {
                       className={
                         job.status === 'done'
                           ? 'text-status-success'
-                          : job.status === 'error' && !isSkippedJob(job)
+                          : job.status === 'error' && !isSkippedJob(job) && !isPendingRecovery(job)
                             ? 'text-status-error'
                             : 'text-text-muted'
                       }
+                      title={isPendingRecovery(job) ? 'This merge was not indexed. A full ingest is queued automatically.' : undefined}
                     >
-                      {isSkippedJob(job) ? 'skipped' : job.status}
+                      {jobStatusLabel(job)}
                     </span>
                     <span className="text-text-muted">({job.scope})</span>
                     <span className="text-text-muted">
