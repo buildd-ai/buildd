@@ -168,6 +168,12 @@ if /i "%SUBCMD%"=="init" (
     exit /b !ERRORLEVEL!
 )
 
+REM `buildd workspace list|status|link|index` adds repos and gets them indexed.
+if /i "%SUBCMD%"=="workspace" (
+    bun --no-env-file run --preload "%BUILDD_PRELOAD%" "%USERPROFILE%\.buildd\apps\runner\src\workspace-cli.ts" !REST!
+    exit /b !ERRORLEVEL!
+)
+
 REM `buildd install` puts the agent plugin hooks into Claude Code, Codex and Cursor.
 if /i "%SUBCMD%"=="install" (
     bun --no-env-file run --preload "%BUILDD_PRELOAD%" "%USERPROFILE%\.buildd\apps\runner\src\agent-plugin-install.ts" !REST!
