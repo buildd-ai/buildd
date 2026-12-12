@@ -370,6 +370,7 @@ apps/runner/src/buildd-home.ts
 apps/runner/src/claude-json-mcp.ts
 apps/runner/src/secure-file.ts
 apps/runner/src/launcher-commands.ts
+apps/runner/src/workspace-cli.ts
 apps/runner/plugin/
 scripts/stub-server-only.ts
 CLIENT_SPARSE
@@ -691,6 +692,7 @@ Usage: buildd <command>   (client-only install: no runner)
   buildd install --here      Turn it on for this folder too
   buildd install [--global] --status|--uninstall   Inspect or remove those hooks
   buildd init <workspace-id> Write .mcp.json for this repo
+  buildd workspace <cmd>     Add and index repos: list | status | link | index (--help for more)
 
 To add the runner (run buildd tasks on this machine): curl -fsSL https://buildd.dev/install.sh | bash
 CLIENTUSAGE
@@ -759,6 +761,13 @@ CLIENTUSAGE
   status)
     shift
     exec bun --no-env-file run --preload "$BUILDD_PRELOAD" "$HOME/.buildd/apps/runner/src/launcher-commands.ts" status "$@"
+    ;;
+
+  workspace|workspaces)
+    # `buildd workspace list|status|link|index`: add repos and get them indexed
+    # (workspace-cli.ts). Built-ins only, so it works on a --client install too.
+    shift
+    exec bun --no-env-file run --preload "$BUILDD_PRELOAD" "$HOME/.buildd/apps/runner/src/workspace-cli.ts" "$@"
     ;;
 
   service)

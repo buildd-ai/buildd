@@ -15,6 +15,7 @@ import { workspaces } from '@buildd/core/db/schema';
 import { eq } from 'drizzle-orm';
 import { appendPrActivity, taskActivityUrl } from './pr-activity-comment';
 import { sqlWhere } from '@buildd/core/db/relational-sql';
+import { failureCause } from './failure-cause';
 
 export interface ClaimedTaskShape {
   id: string;
@@ -116,6 +117,25 @@ export async function announceReviewClaimed(task: ClaimedTaskShape): Promise<voi
 }
 
 /**
+ * Anything in a cause that could be a credential, an address or a link. The
+ * comment is on a (possibly public) PR, so a cause that matches is dropped
+ * rather than redacted: "failed" with no reason beats a partial secret.
+ */
+const UNSAFE = /\b(?:sk|pk|rk|ghp|gho|ghs|ghu|github_pat|xox[abprs]|bld|AKIA)[-_]|bearer|token|passw(?:or)?d|secret|api[-_ ]?key|credential|cookie|@|https?:|[A-Za-z0-9_\-+/=]{24,}/i;
+
+/**
+ * Why a failed fix run ended, in a few words safe for a PR comment: a known
+ * cause or the failure class (`failureCause`, the same words a failed task's
+ * row shows), else the error's first clause with ids and paths cut. Null when
+ * there is no error or the words could carry a secret.
+ */
+export function safeFailureReason(error: string | null | undefined): string | null {
+  const cause = failureCause(error);
+  if (!cause || UNSAFE.test(cause)) return null;
+  return cause;
+}
+
+/**
  * The fix task's worker finished — the counterpart to `announceFixClaimed`.
  * Without it the comment kept reading `Fixing` with a spinner after the task
  * completed, while nothing was running. Written from the worker's terminal
@@ -124,6 +144,8 @@ export async function announceReviewClaimed(task: ClaimedTaskShape): Promise<voi
 export async function announceFixEnded(
   task: ClaimedTaskShape,
   outcome: 'completed' | 'failed' | 'cancelled',
+  /** The ending worker's error and turn count: a failed run says why, and whether it ever started. */
+  run: { error?: string | null; turns?: number | null } = {},
 ): Promise<void> {
   const fix = fixAttemptOf(task);
   if (!fix) return;
@@ -136,6 +158,9 @@ export async function announceFixEnded(
       entry: {
         kind: 'fix_ended',
         detail: outcome === 'completed' ? null : outcome,
+        ...(outcome === 'failed'
+          ? { reason: safeFailureReason(run.error), beforeStart: run.turns === 0 }
+          : {}),
         iteration: fix.iteration,
         maxIterations: fix.maxIterations,
         taskUrl: taskActivityUrl(task.id),
@@ -145,5 +170,36 @@ export async function announceFixEnded(
     });
   } catch (err) {
     console.warn(`[pr-activity] could not announce fix end for task ${task.id}:`, err instanceof Error ? err.message : err);
+  }
+}
+
+/**
+ * A queued fix no runner has claimed past the threshold: the PR comment says it
+ * waits for a runner, and since when. Written once per task by the maintenance
+ * sweep (`lib/pr-activity-fix-waiting-sweep.ts`); the claim's
+ * `fix_started` takes the header back.
+ */
+export async function announceFixWaitingForRunner(task: ClaimedTaskShape, since: Date): Promise<void> {
+  const fix = fixAttemptOf(task);
+  if (!fix) return;
+  try {
+    const repo = await workspaceRepo(task.workspaceId);
+    if (!repo) return;
+    await appendPrActivity({
+      ...repo,
+      prNumber: fix.prNumber,
+      entry: {
+        kind: 'fix_waiting_runner',
+        iteration: fix.iteration,
+        maxIterations: fix.maxIterations,
+        since: since.toISOString(),
+        taskUrl: taskActivityUrl(task.id),
+        taskTitle: task.title ?? null,
+      },
+      onlyIfPresent: true,
+      workspaceId: task.workspaceId,
+    });
+  } catch (err) {
+    console.warn(`[pr-activity] could not announce a fix waiting for a runner for task ${task.id}:`, err instanceof Error ? err.message : err);
   }
 }

@@ -12,8 +12,9 @@ const WS = '55555555-5555-4555-8555-555555555555';
 const RUNNER = '22222222-2222-4222-8222-222222222222';
 
 const settled: number[] = [];
+const details: unknown[] = [];
 const guard: VoyageGuard = {
-  admit: async () => ({ settle: (n: number) => { settled.push(n); } }),
+  admit: async () => ({ settle: (n: number, d?: unknown) => { settled.push(n); details.push(d); } }),
 } as unknown as VoyageGuard;
 
 const vec = (n: number, fill = 0.5) => Array.from({ length: n }, () => fill);
@@ -33,6 +34,7 @@ const realFetch = globalThis.fetch;
 let fetched: string[] = [];
 beforeEach(() => {
   settled.length = 0;
+  details.length = 0;
   fetched = [];
   globalThis.fetch = (async (input: unknown) => { fetched.push(String(input)); throw new Error('no network in this test'); }) as unknown as typeof fetch;
 });
@@ -56,6 +58,17 @@ describe('LocalRunnerEmbedder', () => {
       payload: { inputs: ['a', 'b'], inputType: 'document', dimensions: 768 },
     });
     expect(settled).toEqual([7]);
+    expect(details).toEqual([{ vectors: 2, estimatedTokens: 0 }]);
+  });
+
+  it('a runner that reports no token count is recorded at the estimate, so the run still counts', async () => {
+    const { e } = embedder(async (input) => ({
+      ok: true, runnerId: RUNNER,
+      result: { vectors: (input.payload as any).inputs.map(() => vec(768)), dimensions: 768, model: 'nomic-embed-text' },
+    }));
+    await e.embed(['abcdef'], 'document', { namespace: `${WS}:code`, caller: 'ingest_batch' });
+    expect(settled).toEqual([2]);
+    expect(details).toEqual([{ vectors: 1, estimatedTokens: 2 }]);
   });
 
   it('a query is surface query; a re-embed walk is surface reembed', async () => {

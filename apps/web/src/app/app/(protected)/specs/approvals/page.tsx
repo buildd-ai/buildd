@@ -9,6 +9,7 @@ import SpecIntentQuestions from '@/components/SpecIntentQuestions';
 import { listOpenIntentQuestions } from '@/lib/specs/intent-check';
 import SpecApprovalRequest from '@/components/SpecApprovalRequest';
 import SpecShippedLine from '@/components/SpecShippedLine';
+import SpecAbsorbedLine from '@/components/SpecAbsorbedLine';
 import Card from '@/components/ui/Card';
 import SpecQuestion from '@/components/SpecQuestion';
 import Chip from '@/components/ui/Chip';
@@ -114,6 +115,7 @@ function InboxRowCard({ row, open }: { row: InboxRow; open: boolean }) {
       ) : null}
       {row.coverage ? <p className="text-meta text-text-muted [overflow-wrap:anywhere]" data-testid="spec-approvals-coverage">{row.coverage}</p> : null}
       {row.changeSummary ? <p className="text-body text-text-primary [overflow-wrap:anywhere]">{row.changeSummary}</p> : null}
+      <SpecAbsorbedLine absorbs={row.absorbs} />
       <SpecShippedLine shipped={row.shipped} />
       {view ? (
         <Disclosure summary={`Review revision ${row.headRevision}`} defaultOpen={open}>

@@ -66,9 +66,10 @@ mock.module('@buildd/core/db/schema', () => ({
   },
   workers: {
     costUsd: 'workers.costUsd', workspaceId: 'workers.workspaceId',
-    createdAt: 'workers.createdAt', taskId: 'workers.taskId', costBasis: 'workers.costBasis',
+    createdAt: 'workers.createdAt', startedAt: 'workers.startedAt', taskId: 'workers.taskId', costBasis: 'workers.costBasis',
   },
   tasks: { id: 'tasks.id', missionId: 'tasks.missionId' },
+  workspaces: { id: 'workspaces.id', teamId: 'workspaces.teamId' },
   teams: {
     id: 'teams.id', monthlyBudgetUsd: 'teams.monthlyBudgetUsd',
     monthlyCostUsd: 'teams.monthlyCostUsd', monthlyCostMonth: 'teams.monthlyCostMonth',
@@ -264,24 +265,52 @@ it('reads no subscription accounts and carries no learned session forecast', asy
 });
 
 // docs/specs/real-and-virtual-cost.md "Spend consequences": the burn rate
-// projects the credit pool, which real usage never draws on, and the mission
+// projects the monthly budget, which counts only real spend, and the mission
 // block guards money, which virtual usage never counts toward.
 describe('getBudgetForecast — cost basis filters', () => {
   const sqlNeedle = (where: any, value: string): boolean =>
     JSON.stringify(where).includes('workers.costBasis') && JSON.stringify(where).includes(`"${value}"`);
 
-  it('leaves real usage out of the pool burn rate', async () => {
+  // Regression: the burn rate excluded `real` rows while the monthly budget it
+  // projects counts only `real` spend (getRealMonthSpendUsd), so the two never
+  // agreed: a team spending real dollars saw no burn, and plan usage that never
+  // touches the budget drove a depletion date.
+  it('projects the monthly budget from the same real, team-wide spend it counts', async () => {
     mockFromChain.where.mockClear();
+    mockInnerJoinChain.where.mockReset();
+    // Burn rows and the month's sum both come through the workspaces join.
+    mockInnerJoinChain.where.mockImplementation(() => Object.assign(
+      Promise.resolve([{ costUsd: '2.5', spend: '40' }, { costUsd: '1.5' }]),
+      { groupBy: () => Promise.resolve([]) },
+    ));
+    mockTeamsFindFirst.mockImplementation(() => Promise.resolve({ monthlyBudgetUsd: '100', monthlyCostMonth: null } as any));
     mockMissionsFindMany.mockImplementation(() => Promise.resolve([]));
-    await getBudgetForecast(TEAM_ID, [WS_ID]);
-    const burnWhere = mockFromChain.where.mock.calls.map((c: any[]) => c[0]).find((w: any) => JSON.stringify(w).includes('workers.costUsd'));
-    expect(sqlNeedle(burnWhere, 'real')).toBe(true);
+    try {
+      const forecast = await getBudgetForecast(TEAM_ID, [WS_ID]);
+      expect(forecast.monthly?.spentUsd).toBe(40);
+      expect(forecast.monthly?.burnRateUsdPerDay).toBe(4);
+
+      const wheres = mockInnerJoinChain.where.mock.calls.map((c: any[]) => JSON.stringify(c[0]));
+      expect(wheres).toHaveLength(2);
+      for (const w of wheres) {
+        expect(w).toContain('"type":"eq","f":"workers.costBasis","v":"real"');
+        expect(w).toContain('"type":"eq","f":"workspaces.teamId","v":"team-abc"');
+      }
+      // Nothing reads the old pool basis (every row except real) any more.
+      const all = [...mockFromChain.where.mock.calls, ...mockInnerJoinChain.where.mock.calls].map((c: any[]) => JSON.stringify(c[0]));
+      expect(all.some(w => w.includes('IS DISTINCT FROM') && w.includes('"real"'))).toBe(false);
+    } finally {
+      mockTeamsFindFirst.mockImplementation(() => Promise.resolve(null));
+      mockInnerJoinChain.where.mockImplementation(() => grouped([{ missionId: 'mission-1', spend: '0' }]));
+    }
   });
 
   it('leaves virtual usage out of mission spend', async () => {
     mockInnerJoinChain.where.mockClear();
     mockMissionsFindMany.mockImplementation(() => Promise.resolve([makeMission({})]));
     await getBudgetForecast(TEAM_ID, [WS_ID]);
-    expect(sqlNeedle(mockInnerJoinChain.where.mock.calls[0][0], 'virtual')).toBe(true);
+    // The burn rate also joins; the mission read is the one keyed by mission.
+    const missionWhere = mockInnerJoinChain.where.mock.calls.map((c: any[]) => c[0]).find((w: any) => JSON.stringify(w).includes('tasks.missionId'));
+    expect(sqlNeedle(missionWhere, 'virtual')).toBe(true);
   });
 });

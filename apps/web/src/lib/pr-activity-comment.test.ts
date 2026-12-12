@@ -703,6 +703,7 @@ describe('state words come from the terms catalog', () => {
     'migration_collision_fixing', 'ci_exhausted', 'fix_started', 'fix_ended', 'fix_no_change', 'fix_superseded_by_approval', 'changes_pushed',
     'review_superseded_by_merge', 'work_superseded', 'human_applied_recommendation', 'human_override_merge', 'merged', 'closed_unmerged',
     'push_pending', 'push_undeliverable', 'composition_verified', 'composition_delta_approved', 'blocked_on_trunk', 'trunk_recovered',
+    'fix_waiting_runner',
   ] as const;
 
   it('no header or row uses a banned word', async () => {
@@ -733,5 +734,96 @@ describe('queued fix rows are marked moot by a later push', () => {
       { kind: 'ci_fixing', at: at(5) },
     ]);
     expect(live).not.toContain('superseded by the push');
+  });
+});
+
+// Seen on real PRs: "Fixing · fix 1 of 3" then "Fix 1 of 3 ended · failed", twice,
+// with no reason and the same counter both times; and a CI fix that sat queued
+// with nothing saying no runner had taken it.
+describe('a failed fix says why, a rerun says it is a rerun, a queued fix says it waits for a runner', () => {
+  const visible = (r: string) => r.replace(/\]\([^)]*\)/g, ']');
+  const rowsOf = (body: string) => body.split('\n').filter((l) => l.startsWith('- '));
+  const ended = (mins: number, extra: Partial<PrActivityEntry> = {}): PrActivityEntry =>
+    ({ kind: 'fix_ended', detail: 'failed', iteration: 1, maxIterations: 3, taskUrl: TASK, at: at(mins), ...extra });
+
+  it('a failed end carries its short reason in the row and the header', () => {
+    const body = renderPrActivityComment([queued, fixing, ended(15, { reason: 'timed out' })]);
+    expect(headerOf(body)).toContain('**Fix 1 of 3 ended · failed: timed out**');
+    expect(rowsOf(body).at(-1)).toContain('Fix 1 of 3 ended · failed: timed out');
+  });
+
+  it('a run that never got going says so', () => {
+    const body = renderPrActivityComment([queued, fixing, ended(15, { reason: 'runner environment', beforeStart: true })]);
+    expect(headerOf(body)).toContain('**Fix 1 of 3 ended · failed before starting: runner environment**');
+  });
+
+  it('a second claim of the same fix reads as a retry, never a second "Fixing · fix 1 of 3"', () => {
+    const body = renderPrActivityComment([
+      queued, fixing, ended(15, { reason: 'network or capacity', beforeStart: true }),
+      { ...fixing, at: at(16) },
+    ]);
+    expect(headerOf(body)).toContain('**Retrying fix 1 of 3 · previous run failed before starting: network or capacity**');
+    expect(headerOf(body)).toContain(SPINNER_PATH);
+    const rows = rowsOf(body);
+    expect(rows.filter((r) => r.includes('Fixing · fix 1 of 3'))).toHaveLength(1);
+    expect(rows.at(-1)).toContain('Retrying fix 1 of 3 · run 2');
+  });
+
+  it('the rerun\'s own end is numbered too, so two ended lines never read the same', () => {
+    const body = renderPrActivityComment([
+      queued, fixing, ended(15, { reason: 'timed out' }), { ...fixing, at: at(16) }, ended(17, { reason: 'timed out' }),
+    ]);
+    const endRows = rowsOf(body).filter((r) => r.includes('ended'));
+    expect(endRows).toHaveLength(2);
+    expect(endRows[0]).toContain('Fix 1 of 3 ended · failed: timed out');
+    expect(endRows[1]).toContain('Fix 1 of 3 ended · run 2 · failed: timed out');
+    expect(headerOf(body)).toContain('**Fix 1 of 3 ended · run 2 · failed: timed out**');
+  });
+
+  it('a fix that moves on to the next iteration is not a retry', () => {
+    const body = renderPrActivityComment([
+      queued, fixing, ended(15),
+      { kind: 'ci_fixing', iteration: 2, maxIterations: 3, at: at(20) },
+      { kind: 'fix_started', iteration: 2, maxIterations: 3, at: at(21) },
+    ]);
+    expect(headerOf(body)).toContain('**Fixing · fix 2 of 3**');
+    expect(body).not.toContain('Retrying');
+  });
+
+  it('a queued fix no runner has claimed says since when it waits', () => {
+    const body = renderPrActivityComment([
+      { kind: 'ci_fixing', iteration: 1, maxIterations: 3, taskUrl: TASK, at: at(0) },
+      { kind: 'fix_waiting_runner', iteration: 1, maxIterations: 3, since: at(0), taskUrl: TASK, at: at(30) },
+    ], 'America/New_York');
+    expect(headerOf(body)).toContain(`${GLYPH.waiting} **CI fix 1 of 3 queued** · waiting for a runner since Sep 23, 07:31 EDT`);
+    expect(headerOf(body)).not.toContain(SPINNER_PATH);
+    expect(rowsOf(body).at(-1)).toContain('Fix 1 of 3 still queued · waiting for a runner');
+  });
+
+  it('a claim after the wait takes the header back to Fixing', () => {
+    const body = renderPrActivityComment([
+      { kind: 'ci_fixing', iteration: 1, maxIterations: 3, at: at(0) },
+      { kind: 'fix_waiting_runner', iteration: 1, maxIterations: 3, since: at(0), at: at(30) },
+      { kind: 'fix_started', iteration: 1, maxIterations: 3, at: at(40) },
+    ]);
+    expect(headerOf(body)).toContain('**Fixing · fix 1 of 3**');
+  });
+
+  it('every new row stays phone-short', () => {
+    const body = renderPrActivityComment([
+      queued, fixing, ended(15, { reason: 'x'.repeat(60), beforeStart: true }), { ...fixing, at: at(16) },
+      ended(17, { reason: 'x'.repeat(60) }),
+      { kind: 'fix_waiting_runner', iteration: 1, maxIterations: 3, since: at(0), at: at(30) },
+    ]);
+    for (const r of rowsOf(body)) expect(visible(r).length).toBeLessThanOrEqual(64);
+  });
+
+  it('reason, beforeStart and since round-trip through the state block', () => {
+    const entries = parsePrActivityState(renderPrActivityComment([
+      ended(15, { reason: 'timed out', beforeStart: true }),
+      { kind: 'fix_waiting_runner', since: at(0), at: at(30) },
+    ]));
+    expect(entries[0]).toMatchObject({ reason: 'timed out', beforeStart: true });
+    expect(entries[1]).toMatchObject({ kind: 'fix_waiting_runner', since: at(0) });
   });
 });

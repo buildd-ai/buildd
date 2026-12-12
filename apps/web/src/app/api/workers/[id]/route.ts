@@ -5478,7 +5478,15 @@ async function patchWorker(
         })
       : null;
     if (!isNoChange(noChange)) {
-      await announceFixEnded(fixTask, taskCancelledUnderSession ? 'cancelled' : status === 'completed' ? 'completed' : 'failed');
+      await announceFixEnded(
+        fixTask,
+        taskCancelledUnderSession ? 'cancelled' : status === 'completed' ? 'completed' : 'failed',
+        {
+          error: typeof updates.error === 'string' ? updates.error : worker.error,
+          // Same reading as the silent-start check: a number is the reported total, anything else adds one.
+          turns: typeof updates.turns === 'number' ? updates.turns : (worker.turns ?? 0) + (updates.turns !== undefined ? 1 : 0),
+        },
+      );
     }
   }
 

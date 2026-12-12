@@ -744,7 +744,7 @@ mock.module('@/lib/pr-scope-reconcile-trigger', () => ({ schedulePrScopeReconcil
 
 // The PR activity comment's "fix ended" write — its own module has its own
 // tests (lib/pr-activity-fix-claimed.test.ts); here we only check it is called.
-const mockAnnounceFixEnded = mock(async (_task: any, _outcome: string) => undefined);
+const mockAnnounceFixEnded = mock(async (_task: any, _outcome: string, _run?: { error?: string | null; turns?: number | null }) => undefined);
 mock.module('@/lib/pr-activity-fix-claimed', () => ({
   announceFixEnded: mockAnnounceFixEnded,
   announceFixClaimed: mock(async () => undefined),
@@ -3783,6 +3783,9 @@ describe('PATCH /api/workers/[id]', () => {
       }), { params: mockParams });
       expect(mockAnnounceFixEnded).toHaveBeenCalledTimes(1);
       expect((mockAnnounceFixEnded.mock.calls[0] as [any, string])[1]).toBe('failed');
+      // The worker's error goes along, so the PR comment can say why it failed.
+      const run = (mockAnnounceFixEnded.mock.calls[0] as unknown as [any, string, { error?: string | null }])[2];
+      expect(run?.error).toContain('tests still red');
     });
 
     it('a progress update does not close it', async () => {
