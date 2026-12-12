@@ -163,6 +163,9 @@ export const reviewWork: WorkBuilder = async (req) => {
 const STOP_AND_REPORT =
   'If this turns out to be a misdiagnosis rather than a real defect, stop and report why instead of patching around it.';
 
+/** A finding or instruction that can only be fixed by rewriting the PR branch's history. */
+const ASKS_FOR_HISTORY_REWRITE = /\brebas(?:e|ing)\b|\b(?:drop|remove|delete|strip|revert out)\b[^.\n]{0,40}\bcommits?\b|\bforce[- ]push/i;
+
 export interface FixFinding { id: string; path: string | null; line: number | null; title: string; status: string; restatedCount?: number }
 
 /**
@@ -191,7 +194,15 @@ export function pinnedFixDescription(p: {
     // Nothing structured: the reviewer's feedback is the only statement of what to fix.
     lines.push(p.instructions ? "## Reviewer's feedback (context; the instructions above take precedence wherever they conflict)" : "## Reviewer's feedback", '', p.feedback, '');
   }
+  const asksForRewrite = [...structured.map((f) => f.title), p.feedback ?? '', p.instructions ?? ''].some((t) => ASKS_FOR_HISTORY_REWRITE.test(t));
   lines.push(
+    ...(asksForRewrite ? [
+      '## Rewriting the branch',
+      '',
+      'A finding asks to remove commits or rebase. Call `mcp__buildd_branch__rewrite_own_branch` with `dropCommits` set to those commits: it rebases the PR head onto its base and force-pushes it with a lease. ' +
+        'Do not keep ("salvage") a commit you were asked to drop, and do not run `git push --force` yourself. If it refuses (a conflict, an empty result, a remote someone else pushed to), report what it said.',
+      '',
+    ] : []),
     '## Where to push',
     '',
     `Push to the PR's own head branch${p.headRef ? ` \`${p.headRef}\`` : ''}${p.headSha ? `, currently at \`${p.headSha.slice(0, 12)}\`` : ''}${p.baseRef ? ` (base \`${p.baseRef}\`)` : ''}. Never to another worker's branch or to the base branch.`,

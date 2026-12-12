@@ -48,7 +48,13 @@ import { WORKER_MESSAGE_CAP, type WorkerMessage } from './worker-message-format'
  * resulting array to inspect, only the statement.
  */
 export function buildEnqueueContextSql(message: WorkerMessage): SQL {
-  const appended = sql`(COALESCE(${tasks.context} -> 'pendingWorkerMessages', '[]'::jsonb) || ${JSON.stringify([message])}::jsonb)`;
+  // The sender's title is read inside this statement (no pre-read): the
+  // recipient's activity row names the sending task by title, not its id
+  // (Mission History R-10). A producer that already knows it keeps its own.
+  const envelope = message.fromTaskTitle
+    ? sql`${JSON.stringify(message)}::jsonb`
+    : sql`(${JSON.stringify(message)}::jsonb || jsonb_strip_nulls(jsonb_build_object('fromTaskTitle', (SELECT sender.title FROM ${tasks} AS sender WHERE sender.id::text = ${message.fromTaskId}))))`;
+  const appended = sql`(COALESCE(${tasks.context} -> 'pendingWorkerMessages', '[]'::jsonb) || jsonb_build_array(${envelope}))`;
   return sql`jsonb_set(
     COALESCE(${tasks.context}, '{}'::jsonb),
     '{pendingWorkerMessages}',

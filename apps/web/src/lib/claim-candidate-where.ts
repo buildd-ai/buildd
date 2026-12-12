@@ -4,7 +4,7 @@
  * `conditions` into its candidate query; the queue reads the same predicates
  * back as `gates` (named handles, each TRUE when the task passes).
  */
-import { and, eq, inArray, isNull, lt, lte, or, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, isNull, lt, lte, or, sql, type SQL } from 'drizzle-orm';
 import { tasks } from '@buildd/core/db/schema';
 import { depsGate } from '@/app/api/workers/claim/deps-gate';
 import { missionNotHeld, missionNotLocal, taskNotHeld, taskNotReserved } from '@/app/api/workers/claim/held-gate';
@@ -29,7 +29,10 @@ export interface ClaimCandidateInput {
   forceClaim?: boolean;
   /** A verified interactive session. */
   interactiveSession?: boolean;
-  /** The account id, used only for an explicit claim of its own reservation. */
+  /**
+   * The claiming account: passes its own reservation on an explicit claim, and
+   * passes the floor of a task held for another runner's login (§18.3).
+   */
   accountId?: string;
   /** An explicit claim of this task. */
   taskId?: string | null;
@@ -45,7 +48,13 @@ export function claimCandidateWhere(input: ClaimCandidateInput): { conditions: S
 
   gates.claimFree = or(isNull(tasks.claimedBy), lt(tasks.expiresAt, now))!;
   // A deferred task is inert until its floor; a force claim starts it now.
-  if (!forceClaim) gates.startAt = or(isNull(tasks.startAt), lte(tasks.startAt, now))!;
+  // A floor set by a runner-login credential hold binds only the runners whose
+  // login failed (failure-incident-recovery §18.3, holdPassesAccount).
+  if (!forceClaim) {
+    gates.startAt = input.accountId
+      ? or(isNull(tasks.startAt), lte(tasks.startAt, now), runnerLoginHoldPasses(input.accountId))!
+      : or(isNull(tasks.startAt), lte(tasks.startAt, now))!;
+  }
   if (accountType !== 'user') gates.runnerPreference = runnerPreferenceGate(accountType);
   gates.activeWorker = activeWorkerGate();
   if (!forceClaim) gates.missionHeld = missionNotHeld();
@@ -69,4 +78,12 @@ export function claimCandidateWhere(input: ClaimCandidateInput): { conditions: S
   if (taskId) conditions.push(eq(tasks.id, taskId));
   for (const g of Object.values(gates)) if (g) conditions.push(g);
   return { conditions, gates };
+}
+
+/** SQL form of `holdPassesAccount` (lib/task-recovery-hold.ts). */
+function runnerLoginHoldPasses(accountId: string): SQL {
+  const hold = sql`${tasks.context}->'credentialHold'`;
+  return sql`(${hold}->>'releasedAt' IS NULL
+    AND ${hold}->>'credentialKey' LIKE 'account:%'
+    AND NOT (COALESCE(${hold}->'failedAccountKeys', jsonb_build_array(${hold}->>'credentialKey')) ? ${`account:${accountId}`}))`;
 }

@@ -46,13 +46,27 @@ export interface VoyageRequest extends VoyageCall {
   provider?: EmbeddingProvider;
   /** openai_compat only: the endpoint is configured as free (keySource `unmetered`). */
   unmetered?: boolean;
+  /**
+   * openai_compat only: the team's picked provider (`openrouter`, `openai`,
+   * `litellm`), so a usage row says whose key paid. Absent: a deployment
+   * endpoint from env, recorded with an empty provider.
+   */
+  vendor?: string;
+}
+
+/** What a settled call produced besides its tokens. */
+export interface SettleDetail {
+  /** Vectors returned. */
+  vectors?: number;
+  /** The part of the tokens that is an estimate because the API reported no usage. */
+  estimatedTokens?: number;
 }
 
 export interface VoyagePermit {
   /** The team's own key to call with. Absent: the client's platform key. */
   apiKey?: string;
   /** Report real usage; 0 refunds a failed call. Never throws, never blocks. */
-  settle(actualTokens: number): void;
+  settle(actualTokens: number, detail?: SettleDetail): void;
 }
 
 export interface VoyageGuard {
@@ -90,6 +104,8 @@ export interface VoyageGuardDeps {
   settle(s: {
     teamId: string; month: string; day: string; kind: VoyageKind; model: string;
     corpus: string; caller: string; keySource: VoyageKeySource; delta: number; tokens: number;
+    /** `voyage`, `local_runner`, the team's picked endpoint provider, or '' for an env endpoint. */
+    embeddingProvider: string; vectors: number; estimatedTokens: number;
   }): Promise<void>;
   /** Stamp the month as exhausted, so the team can be told. */
   markDenied(d: { teamId: string; month: string; kind: VoyageKind }): Promise<void>;
@@ -105,6 +121,12 @@ export interface VoyageGuardDeps {
 /** How long a resolved team is trusted before it is read again. */
 const TEAM_CACHE_TTL_MS = 60_000;
 const TEAM_CACHE_MAX = 2_000;
+
+/** Whole, non-negative counts for a usage row; the estimated share never exceeds the tokens. */
+function detailCounts(tokens: number, detail: SettleDetail | undefined): { vectors: number; estimatedTokens: number } {
+  const whole = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0);
+  return { vectors: whole(detail?.vectors), estimatedTokens: Math.min(whole(detail?.estimatedTokens), tokens) };
+}
 
 function parseNamespace(namespace: string): { owner: string; corpus: string } {
   const [owner = '', corpus = 'unknown'] = (namespace ?? '').split(':');
@@ -167,15 +189,17 @@ export function createVoyageGuard(deps: VoyageGuardDeps): VoyageGuard {
       if (provider !== 'voyage') {
         // A local runner is always free: its runs are attributed, never metered.
         const keySource: VoyageKeySource = request.unmetered || provider === 'local_runner' ? 'unmetered' : 'endpoint';
+        const embeddingProvider = provider === 'local_runner' ? 'local_runner' : request.vendor ?? '';
         const team = await teamOf(owner);
         return {
-          settle(raw) {
+          settle(raw, detail) {
             const tokens = Math.max(0, Math.floor(raw));
             traced(team?.teamId ?? null, keySource, tokens, tokens > 0 ? 'ok' : 'failed');
             if (!team || tokens === 0) return;
             void deps.settle({
               teamId: team.teamId, month: voyageMonth(nowOf()), day: nowOf().toISOString().slice(0, 10),
               kind: request.kind, model: request.model, corpus, caller: request.caller, keySource, delta: 0, tokens,
+              embeddingProvider, ...detailCounts(tokens, detail),
             }).catch(err => console.warn('[voyage-guard] settle failed:', err));
           },
         };
@@ -208,20 +232,20 @@ export function createVoyageGuard(deps: VoyageGuardDeps): VoyageGuard {
       const { teamId } = team;
       const now = nowOf();
       const month = voyageMonth(now);
-      const record = (keySource: VoyageKeySource, tokens: number, delta: number) => {
+      const record = (keySource: VoyageKeySource, tokens: number, delta: number, detail: SettleDetail | undefined) => {
         traced(teamId, keySource, tokens, tokens > 0 ? 'ok' : 'failed');
         // Not awaited: a lost settle leaves the high estimate on the counter,
         // which errs towards refusing (spec R-2).
         void deps.settle({
           teamId, month, day: nowOf().toISOString().slice(0, 10), kind: request.kind, model: request.model,
-          corpus, caller: request.caller, keySource, delta, tokens,
+          corpus, caller: request.caller, keySource, delta, tokens, embeddingProvider: 'voyage', ...detailCounts(tokens, detail),
         }).catch(err => console.warn('[voyage-guard] settle failed:', err));
       };
 
       // The team's own key first, on any plan: it is their bill, not an allowance.
       const apiKey = await ownKeyOf(teamId);
       if (apiKey) {
-        return { apiKey, settle: raw => record('byok', Math.max(0, Math.floor(raw)), 0) };
+        return { apiKey, settle: (raw, detail) => record('byok', Math.max(0, Math.floor(raw)), 0, detail) };
       }
 
       if (!(await platformAllowed())) return deny(teamId);
@@ -250,9 +274,9 @@ export function createVoyageGuard(deps: VoyageGuardDeps): VoyageGuard {
       if (!reserved) return refuse();
 
       return {
-        settle(raw) {
+        settle(raw, detail) {
           const tokens = Math.max(0, Math.floor(raw));
-          record('platform', tokens, tokens - request.estimatedTokens);
+          record('platform', tokens, tokens - request.estimatedTokens, detail);
         },
       };
     },
@@ -337,7 +361,7 @@ const dbDeps: VoyageGuardDeps = {
     `);
     return res.rows.length > 0;
   },
-  async settle({ teamId, month, day, kind, model, corpus, caller, keySource, delta, tokens }) {
+  async settle({ teamId, month, day, kind, model, corpus, caller, keySource, delta, tokens, embeddingProvider, vectors, estimatedTokens }) {
     const { db, sql } = await dbTools();
     await Promise.all([
       delta === 0 ? Promise.resolve() : db.execute(sql`
@@ -346,11 +370,13 @@ const dbDeps: VoyageGuardDeps = {
         WHERE team_id = ${teamId}::uuid AND month = ${month} AND kind = ${kind}
       `),
       tokens === 0 ? Promise.resolve() : db.execute(sql`
-        INSERT INTO voyage_usage_daily (day, team_id, kind, model, corpus, caller, key_source, tokens, calls)
-        VALUES (${day}::date, ${teamId}::uuid, ${kind}, ${model}, ${corpus}, ${caller}, ${keySource}, ${tokens}, 1)
-        ON CONFLICT (day, team_id, kind, model, corpus, caller, key_source) DO UPDATE SET
+        INSERT INTO voyage_usage_daily (day, team_id, kind, model, corpus, caller, key_source, embedding_provider, tokens, calls, vectors, estimated_tokens)
+        VALUES (${day}::date, ${teamId}::uuid, ${kind}, ${model}, ${corpus}, ${caller}, ${keySource}, ${embeddingProvider}, ${tokens}, 1, ${vectors}, ${estimatedTokens})
+        ON CONFLICT (day, team_id, kind, model, corpus, caller, key_source, embedding_provider) DO UPDATE SET
           tokens = voyage_usage_daily.tokens + EXCLUDED.tokens,
-          calls = voyage_usage_daily.calls + 1
+          calls = voyage_usage_daily.calls + 1,
+          vectors = voyage_usage_daily.vectors + EXCLUDED.vectors,
+          estimated_tokens = voyage_usage_daily.estimated_tokens + EXCLUDED.estimated_tokens
       `),
     ]);
   },

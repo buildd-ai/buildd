@@ -54,6 +54,7 @@ import { normalizeDerivedFiles, registerMergeDrivers, mergeBaseWithDerivedFiles,
 import { describeInstallFailure, formatInstallDir } from './install-diagnosis';
 import { buildLoopVerificationSection } from './loop-verification-section';
 import { buildRetryContinuitySection, shouldPreserveWorktreeOnSessionEnd } from './worktree-utils';
+import { createOwnBranchRewriteServer, ownBranchRewritePromptSection, readRemoteHead, resolveOwnBranchBinding, OWN_BRANCH_SERVER_NAME } from './own-branch-rewrite-tool';
 import { reapSession } from './session-teardown';
 import { hostUserMemoryExcludes, primaryCloneMemoryExcludes } from './host-memory-excludes';
 import { sweepTerminalWorktrees } from './terminal-worktree-sweep';
@@ -5516,6 +5517,31 @@ export class WorkerManager {
 
         const totalMounted = Object.keys(queryOptions.mcpServers).length - 1; // subtract 'buildd'
         console.log(`[Worker ${worker.id}] Merged ${totalMounted} MCP connector(s) into query options`);
+      }
+
+      // A fix run's one sanctioned history rewrite (own-branch-rewrite.ts): rebase
+      // its own PR head onto the base, dropping named commits, force-pushed with a
+      // lease on the head the run started from. Claude backend only (in-process
+      // MCP); mounted before .mcp.json so a repo server cannot take the name.
+      if (!isCodexTask) {
+        const ownBranchBinding = resolveOwnBranchBinding({
+          worktreePath: worker.worktreePath,
+          branch: worker.branch,
+          context: task.context as Record<string, unknown> | null,
+          targetBranch: gitConfig?.targetBranch ?? null,
+          defaultBranch: gitConfig?.defaultBranch ?? null,
+          remoteHeadAtStart: worker.worktreePath && worker.branch ? await readRemoteHead(worker.worktreePath, worker.branch) : null,
+        });
+        if (ownBranchBinding) {
+          (queryOptions.mcpServers as Record<string, unknown>)[OWN_BRANCH_SERVER_NAME] = await createOwnBranchRewriteServer(ownBranchBinding, (r) => {
+            this.addMilestone(worker, {
+              type: 'status',
+              label: r.ok ? `Rewrote own PR branch onto ${r.base}${r.dropped.length ? `, dropped ${r.dropped.length} commit(s)` : ''}` : `Branch rewrite refused: ${r.reason}`,
+              ts: Date.now(),
+            });
+          });
+          systemPrompt.append = (systemPrompt.append ?? '') + ownBranchRewritePromptSection(ownBranchBinding);
+        }
       }
 
       // Inject HTTP MCP servers from .mcp.json in cwd into queryOptions.mcpServers,
