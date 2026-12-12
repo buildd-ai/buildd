@@ -6,7 +6,7 @@
 import { describe, expect, test } from 'bun:test';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { sql as sqlTag, type SQL } from 'drizzle-orm';
-import { claimLegacyHandoffSql, kernelEnabled, kernelOnSql, releaseSql, unclaimLegacyHandoffSql, workspaceKernelOnSql, resolveByIdSql, resolveByOwnerSql, resolveByPrSql, landingAtHeadSql } from './authority';
+import { claimLegacyHandoffSql, kernelEnabled, kernelOnSql, releaseSql, unclaimLegacyHandoffSql, workspaceKernelOnSql, resolveByIdSql, resolveByOwnerSql, resolveByPrSql, landingAtHeadSql, deliveryHeadForPrSql, deliveryHeadForPr } from './authority';
 
 const render = (q: SQL) => new PgDialect().sqlToQuery(q);
 
@@ -95,5 +95,22 @@ describe('§14 hand-off SQL', () => {
     expect(claim.params).toEqual(['d1', 't1']);
     const back = render(unclaimLegacyHandoffSql('t1'));
     expect(back.sql).toContain("SET context = context - 'workflowLegacyHandoff' WHERE id = $1::uuid");
+  });
+});
+
+describe('delivery head by PR (read-only)', () => {
+  test('selects the newest delivery\'s head for the PR, bound by parameters, and never releases', () => {
+    const q = render(deliveryHeadForPrSql('w1', 'acme/w', 7));
+    expect(q.sql).toContain('-- workflow:delivery_head_for_pr');
+    expect(q.sql).toMatch(/SELECT d\.current_head_sha FROM workflow_deliveries d/);
+    expect(q.sql).toMatch(/ORDER BY d\.created_at DESC\s+LIMIT 1/);
+    expect(q.sql).not.toMatch(/\bUPDATE\b/);
+    expect(q.params).toEqual(['w1', 'acme/w', 7]);
+  });
+
+  test('reads the head, or null when no delivery has one', async () => {
+    expect(await deliveryHeadForPr('w1', 'acme/w', 7, async () => ({ rows: [{ current_head_sha: 'abc' }] }))).toBe('abc');
+    expect(await deliveryHeadForPr('w1', 'acme/w', 7, async () => ({ rows: [] }))).toBeNull();
+    expect(await deliveryHeadForPr('w1', 'acme/w', 7, async () => ({ rows: [{ current_head_sha: null }] }))).toBeNull();
   });
 });
