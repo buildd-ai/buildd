@@ -86,6 +86,13 @@ export {
   ALL_CORPORA,
   DEFAULT_STALE_AFTER_DAYS,
 } from './health';
+export {
+  parkedRecoveryState,
+  isParkedLostDiff,
+  PARKED_RECOVERY_WAIT_MS,
+  MAX_PARKED_RECOVERY_ATTEMPTS,
+} from './ingest-recovery';
+export type { ParkedRecoveryState } from './ingest-recovery';
 export type {
   KnowledgeHealth,
   CorpusStat,
