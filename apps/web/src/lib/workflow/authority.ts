@@ -112,6 +112,20 @@ export async function kernelDeliveryForPr(workspaceId: string, repoFullName: str
   return r?.authority === 'kernel' ? r.deliveryId : null;
 }
 
+/** The head the kernel last recorded for this PR's delivery (any authority). Read-only: it never releases. */
+export function deliveryHeadForPrSql(workspaceId: string, repoFullName: string, prNumber: number): SQL {
+  return sql`-- workflow:delivery_head_for_pr
+SELECT d.current_head_sha FROM workflow_deliveries d
+WHERE d.workspace_id = ${workspaceId}::uuid AND d.repo_full_name = ${repoFullName}::text AND d.pr_number = ${prNumber}::int
+ORDER BY d.created_at DESC
+LIMIT 1`;
+}
+
+export async function deliveryHeadForPr(workspaceId: string, repoFullName: string, prNumber: number, exec: Exec = dbExec): Promise<string | null> {
+  const row = ((await exec(deliveryHeadForPrSql(workspaceId, repoFullName, prNumber))).rows ?? [])[0] as { current_head_sha?: unknown } | undefined;
+  return typeof row?.current_head_sha === 'string' ? row.current_head_sha : null;
+}
+
 /**
  * §4 merge holds: the kernel deliveries LANDING at `headSha` on this repo, in workspaces whose kill
  * switch is on. A commit status on that head may release a merge GitHub is holding on it; the

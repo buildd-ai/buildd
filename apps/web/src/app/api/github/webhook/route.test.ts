@@ -633,9 +633,9 @@ mock.module('@/lib/pr-review-request', () => ({
 }));
 
 // A branch left with no diff against its base: the decision is covered in
-// lib/pr-branch-matches-base.test.ts; here only the webhook's wiring.
+// lib/pr-activity-branch-matches-base.test.ts; here only the webhook's wiring.
 const mockSurfaceBranchMatchesBase = mock((_input: any, _deps: any) => Promise.resolve({ outcome: 'no_match', goodSha: null, cancelledTaskIds: [] } as any));
-mock.module('@/lib/pr-branch-matches-base', () => ({
+mock.module('@/lib/pr-activity-branch-matches-base', () => ({
   surfaceBranchMatchesBase: mockSurfaceBranchMatchesBase,
   defaultBranchMatchesBaseDeps: (p: any) => ({ __deps: p }),
 }));

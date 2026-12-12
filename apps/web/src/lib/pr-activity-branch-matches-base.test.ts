@@ -9,7 +9,7 @@ import {
   surfaceBranchMatchesBase,
   type BranchMatchesBaseDeps,
   type BranchMatchesBaseInput,
-} from './pr-branch-matches-base';
+} from './pr-activity-branch-matches-base';
 import { renderPrActivityComment, type PrActivityEntry } from './pr-activity-comment';
 
 const BASE = 'b'.repeat(40);

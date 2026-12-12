@@ -340,6 +340,11 @@ export type CoreEvent =
       headSha: string;
       repoFullName: string;
       installationId: number | null;
+      /** The head branch and base, and GitHub's commits-ahead count, when the door had them. */
+      headRef?: string | null;
+      baseRef?: string | null;
+      baseSha?: string | null;
+      commits?: number | null;
     }
   /**
    * A GitHub review was submitted (any state: approved, changes_requested,
@@ -407,7 +412,13 @@ export type CoreEvent =
       type: 'pr.synchronized';
       installationId: number;
       repoFullName: string;
-      pr: { number: number; headSha: string; htmlUrl: string; baseRef: string | null; body: string | null; draft: boolean };
+      pr: {
+        number: number; headSha: string; htmlUrl: string; baseRef: string | null; body: string | null; draft: boolean;
+        /** The head branch, the base's sha and GitHub's commits-ahead count: whether the push left no diff against the base. */
+        headRef?: string | null; baseSha?: string | null; commits?: number | null;
+        /** The head this push replaced. */
+        before?: string | null;
+      };
       worker: { id: string; workspaceId: string; taskId: string | null; branch: string };
     }
   /**

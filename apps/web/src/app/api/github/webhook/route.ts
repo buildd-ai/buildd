@@ -57,7 +57,6 @@ import { recordObservationEvidence } from '@/lib/model-observation-store';
 import { invalidateGithubApproval } from '@/lib/github-approval';
 import { flagAcceptanceEditsForPr } from '@/lib/acceptance-edit-store';
 import { kernelDeliveriesLandingAt } from '@/lib/workflow/authority';
-import { defaultBranchMatchesBaseDeps, surfaceBranchMatchesBase } from '@/lib/pr-branch-matches-base';
 import { LANDING_STATUS_CONTEXTS } from '@buildd/workflow-kernel/landing-gate';
 
 // A push to the prompts repo runs the prompt eval in after() (up to ~240s).
@@ -805,43 +804,6 @@ async function followUpPrComment(
   }
 }
 
-/**
- * A tracked PR whose branch now has no diff against its base (lib/pr-branch-matches-base.ts).
- * Only ever posts and cancels queued tasks; it never pushes. Never throws.
- */
-async function surfaceIfBranchMatchesBase(
-  event: Parameters<typeof handlePullRequestEvent>[0],
-  owner: { workspaceId: string | null; taskId: string | null },
-  closed: boolean,
-): Promise<void> {
-  const { pull_request: pr, repository } = event;
-  if (!event.installation?.id || pr.merged || !pr.head?.sha || !pr.head?.ref) return;
-  try {
-    const input = {
-      repoFullName: repository.full_name,
-      prNumber: pr.number,
-      branch: pr.head.ref,
-      headSha: pr.head.sha,
-      baseSha: pr.base?.sha ?? null,
-      baseRef: pr.base?.ref ?? null,
-      commits: pr.commits,
-      before: closed ? null : (event.before ?? null),
-      closed,
-      workspaceId: owner.workspaceId,
-      ownerTaskId: owner.taskId,
-    };
-    const result = await surfaceBranchMatchesBase(input, defaultBranchMatchesBaseDeps({
-      installationId: event.installation.id, repoFullName: repository.full_name, prNumber: pr.number,
-      workspaceId: owner.workspaceId, ownerTaskId: owner.taskId, baseRef: input.baseRef, headSha: input.headSha,
-    }));
-    if (result.outcome === 'alerted') {
-      console.warn(`[webhook] PR #${pr.number} on ${repository.full_name}: branch now matches its base; last good head ${result.goodSha?.slice(0, 7) ?? 'unknown'}; cancelled ${result.cancelledTaskIds.length} queued task(s)`);
-    }
-  } catch (err) {
-    console.error(`[webhook] branch-matches-base check failed for PR #${pr.number}:`, err);
-  }
-}
-
 async function handlePullRequestEvent(event: {
   action: string;
   pull_request: {
@@ -1133,12 +1095,12 @@ async function handlePullRequestEvent(event: {
           type: 'pr.synchronized',
           installationId: event.installation.id,
           repoFullName: repository.full_name,
-          pr: { number: pr.number, headSha: pr.head.sha, htmlUrl: pr.html_url, baseRef: pr.base?.ref ?? null, body: pr.body ?? null, draft: !!pr.draft },
+          pr: {
+            number: pr.number, headSha: pr.head.sha, htmlUrl: pr.html_url, baseRef: pr.base?.ref ?? null, body: pr.body ?? null, draft: !!pr.draft,
+            headRef: pr.head.ref ?? null, baseSha: pr.base?.sha ?? null, commits: pr.commits ?? null, before: event.before ?? null,
+          },
           worker: { id: openWorker.id, workspaceId: openWorker.workspaceId, taskId: openWorker.taskId ?? null, branch: openWorker.branch },
         });
-        // A push that left the branch with no diff against its base: say so with the
-        // last good head and the restore command, and cancel queued fix/review work.
-        await surfaceIfBranchMatchesBase(event, { workspaceId: openWorker.workspaceId, taskId: openWorker.taskId ?? null }, false);
       }
     }
 
@@ -1458,10 +1420,11 @@ async function handlePullRequestEvent(event: {
       headSha: pr.head.sha,
       repoFullName: repository.full_name,
       installationId: event.installation?.id ?? null,
+      headRef: pr.head?.ref ?? null,
+      baseRef: pr.base?.ref ?? null,
+      baseSha: pr.base?.sha ?? null,
+      commits: pr.commits ?? null,
     });
-    // Closed unmerged right after a push that left the branch matching its base
-    // (GitHub closes such a PR itself): the same notice, now naming the close.
-    await surfaceIfBranchMatchesBase(event, { workspaceId: worker.workspaceId, taskId: worker.taskId ?? null }, true);
     return;
   }
 

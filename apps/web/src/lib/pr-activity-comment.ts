@@ -379,7 +379,7 @@ function present(e: NormalizedEntry, story: Story, timezone: string = DEFAULT_TI
     case 'branch_matches_base':
       // A push left the head with no diff against the base (GitHub then closes the PR).
       // `detail` carries "PR closed by GitHub · last good head `abc1234`"; the restore
-      // command lives in the alert comment (lib/pr-branch-matches-base.ts).
+      // command lives in the alert comment (lib/pr-activity-branch-matches-base.ts).
       return { tone: 'human', label: 'Branch now matches its base', status: 'needs a human', noteLabel: 'Restore' };
     case 'push_pending':
       // A fix attempt ended but GitHub's head never moved: no review is owed yet.

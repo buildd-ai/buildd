@@ -14,8 +14,9 @@
  *     then the head the workflow kernel holds for the PR;
  *  2. posts (or edits in place) one alert comment that says so and gives the exact
  *     restore commands, and appends a `branch_matches_base` activity row;
- *  3. cancels the PR's pending fix/review tasks (a kernel-owned PR's queued work is
- *     the kernel's: its close transition cancels its attempts).
+ *  3. cancels the PR's unstarted fix/review work through the supersession
+ *     reconciler's close rules (a kernel-owned PR's queued work is the kernel's:
+ *     its close transition cancels its attempts).
  *
  * It never pushes. Restoring the branch is a person's call (an opt-in restore is a
  * follow-up). Never throws: the webhook must not fail over a notice.
@@ -58,7 +59,7 @@ export interface BranchMatchesBaseDeps {
   /** The head the workflow kernel holds for this PR, if it owns it. */
   kernelHeadSha(): Promise<string | null>;
   isKernelOwned(): Promise<boolean>;
-  /** Cancel the PR's pending fix/review tasks; returns their ids. */
+  /** Cancel the PR's unstarted fix/review work (the supersession reconciler's close rules); returns their ids. */
   cancelUnstartedTasks(): Promise<string[]>;
 }
 
@@ -230,9 +231,6 @@ function alertKey(body: string): string {
 
 // ── Production deps ──────────────────────────────────────────────────────────
 
-/** Statuses a task has before any worker started on it. */
-const UNSTARTED = ['pending'] as const;
-
 export function defaultBranchMatchesBaseDeps(p: {
   installationId: number;
   repoFullName: string;
@@ -287,19 +285,8 @@ export function defaultBranchMatchesBaseDeps(p: {
     },
     async kernelHeadSha() {
       if (!p.workspaceId) return null;
-      const { db } = await import('@buildd/core/db');
-      const { workflowDeliveries } = await import('@buildd/core/db/schema');
-      const { and, eq } = await import('drizzle-orm');
-      const { sqlWhere } = await import('@buildd/core/db/relational-sql');
-      const row = await db.query.workflowDeliveries.findFirst({
-        where: sqlWhere(and(
-          eq(workflowDeliveries.workspaceId, p.workspaceId),
-          eq(workflowDeliveries.repoFullName, p.repoFullName),
-          eq(workflowDeliveries.prNumber, p.prNumber),
-        )),
-        columns: { currentHeadSha: true },
-      });
-      return row?.currentHeadSha ?? null;
+      const { deliveryHeadForPr } = await import('@/lib/workflow/authority');
+      return deliveryHeadForPr(p.workspaceId, p.repoFullName, p.prNumber);
     },
     async isKernelOwned() {
       if (!p.workspaceId) return false;
@@ -308,37 +295,18 @@ export function defaultBranchMatchesBaseDeps(p: {
     },
     async cancelUnstartedTasks() {
       if (!p.workspaceId) return [];
-      const workspaceId = p.workspaceId;
-      const { db } = await import('@buildd/core/db');
-      const { tasks } = await import('@buildd/core/db/schema');
-      const { and, eq, inArray, ne, or } = await import('drizzle-orm');
-      const bound = or(
-        eq(tasks.reviewerRetryPrNumber, p.prNumber),
-        eq(tasks.ciRetryPrNumber, p.prNumber),
-        eq(tasks.conflictRetryPrNumber, p.prNumber),
-        and(eq(tasks.category, 'review'), eq(tasks.subjectPrNumber, p.prNumber)),
-      )!;
-      // CAS on the unstarted status: a task a worker claimed meanwhile is not touched.
-      const cancelled = await db.update(tasks)
-        .set({ status: 'cancelled', updatedAt: new Date() })
-        .where(and(
-          eq(tasks.workspaceId, workspaceId),
-          inArray(tasks.status, [...UNSTARTED]),
-          bound,
-          ...(p.ownerTaskId ? [ne(tasks.id, p.ownerTaskId)] : []),
-        ))
-        .returning({ id: tasks.id, missionId: tasks.missionId });
-      if (cancelled.length === 0) return [];
-      const { releaseAndNotify } = await import('./path-claim-release');
-      const { channels, events, triggerEvent } = await import('./pusher');
-      for (const t of cancelled) {
-        await releaseAndNotify(t.id, 'abandoned').catch((err) => console.warn(`[branch-matches-base] releasing claims of ${t.id} failed:`, err));
-        await Promise.resolve(triggerEvent(channels.workspace(workspaceId), events.TASK_UPDATED, {
-          task: { id: t.id, status: 'cancelled', workspaceId, missionId: t.missionId },
-        })).catch(() => null);
-      }
-      console.log(`[branch-matches-base] ${p.repoFullName}#${p.prNumber}: cancelled ${cancelled.length} pending task(s)`, cancelled.map((t) => t.id));
-      return cancelled.map((t) => t.id);
+      // The supersession reconciler's close rules: unstarted fixes of this PR and
+      // work anchored to it, each through its own CAS, ledger and activity row.
+      const { reconcileSubjectEvent } = await import('./supersession');
+      const r = await reconcileSubjectEvent({
+        kind: 'closed',
+        workspaceId: p.workspaceId,
+        prNumber: p.prNumber,
+        originalTaskId: p.ownerTaskId,
+        door: 'branch matches base',
+        pr: { installationId: p.installationId, repoFullName: p.repoFullName },
+      });
+      return r.cancelled.map((c) => c.taskId);
     },
   };
 }
