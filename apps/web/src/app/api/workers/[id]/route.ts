@@ -117,7 +117,7 @@ import { redactSecretsInBody } from '@buildd/core/redaction';
 import { decrypt } from '@buildd/core/secrets';
 import type { LoopVerdict } from '@/lib/completion-policy';
 import type { HeldOutcomeAnalytics, SlotFailure } from '@/lib/core-events';
-import { COMPLETION_POLICIES, MISSION_SHIPPING_PR_MERGED, RECOVERABLE_BLOCKER_REPAIR, reconcileRecoverableBlockerRepair, republishPrHeads } from '@/modules';
+import { COMPLETION_POLICIES, FIX_NO_CHANGE_HOOKS, MISSION_SHIPPING_PR_MERGED, RECOVERABLE_BLOCKER_REPAIR, reconcileRecoverableBlockerRepair, republishPrHeads } from '@/modules';
 import type { TaskHandoff, PathCollisionNotice } from '@buildd/shared';
 import { VISUAL_AUDITOR_ROLE_SLUG, TERMINAL_WORKER_STATUSES, isTerminalWorkerStatus, INTERACTIVE_WORKER_RUNNER } from '@buildd/shared';
 import { reportWorkerModelIncident } from '@/lib/model-compatibility-incident';
@@ -5472,7 +5472,7 @@ async function patchWorker(
           task: fixTask,
           localHeadSha: lastCommitSha ?? worker.lastCommitSha ?? null,
           summary: typeof body.summary === 'string' ? body.summary : null,
-        }, fixNoChangeDeps()).catch((err) => {
+        }, fixNoChangeDeps(FIX_NO_CHANGE_HOOKS)).catch((err) => {
           console.error(`[fix-no-change] check failed for worker ${id}:`, err);
           return null;
         })

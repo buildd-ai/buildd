@@ -2,15 +2,34 @@
  * Production reads and writes for `handleFixNoChange` (lib/fix-no-change.ts).
  * Best-effort like every PR-loop write after a worker's terminal update: a
  * failure logs and leaves the attempt as it was recorded.
+ *
+ * What belongs to a module (the PR activity comment, the reviewer escalation,
+ * the dispatch guard, the run-evidence write of the no-change mark) arrives
+ * as `FixNoChangeHooks`, filled by the composition root (`FIX_NO_CHANGE_HOOKS`
+ * in apps/web/src/modules.ts): core does not import a module.
  */
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { db } from '@buildd/core/db';
 import { tasks, workspaces } from '@buildd/core/db/schema';
 import { sqlWhere } from '@buildd/core/db/relational-sql';
-import { appendPrActivity, taskActivityUrl } from './pr-activity-comment';
+import type { TaskMismatch } from '@buildd/shared';
 import { formatAttemptTitle } from './task-title';
 import { inheritAttemptIdentity } from './attempt-identity';
 import type { FixNoChangeDeps } from './fix-no-change';
+import type { PrActivityEntry } from './pr-activity-comment';
+import type { checkDispatch } from './supersession';
+
+/** The module slots `fixNoChangeDeps` needs; the composition root fills them. */
+export interface FixNoChangeHooks {
+  /** Mark the task as no change: `result.mismatch` and `context.fixNoChange`, once (task-evidence-store.ts). */
+  recordNoChange(p: { taskId: string; mismatch: TaskMismatch; marker: Record<string, unknown> }): Promise<void>;
+  /** Append a row to the PR's activity comment, linking to `linkTaskId` unless the entry links elsewhere. */
+  announce(p: { installationId: number; repoFullName: string; prNumber: number; entry: PrActivityEntry; linkTaskId: string; workspaceId: string }): Promise<void>;
+  /** The fixes are spent: escalate to a person (auto-merge.ts, escalateReviewerExhaustion). */
+  escalate(p: { taskId: string; repoFullName: string; prNumber: number; headSha: string; maxIterations: number; feedback: string | null }): Promise<void>;
+  /** The supersession dispatch guard for the next fix. */
+  checkDispatch(p: Parameters<typeof checkDispatch>[0]): Promise<{ verdict: string }>;
+}
 
 const SUMMARY_MAX = 2000;
 
@@ -28,7 +47,7 @@ export function noChangeBrief(p: { iteration: number; startHeadSha: string; summ
     + 'This attempt must make the requested change and push it to the PR branch; a completion that leaves the head where it is counts as no change.';
 }
 
-export function fixNoChangeDeps(): FixNoChangeDeps {
+export function fixNoChangeDeps(hooks: FixNoChangeHooks): FixNoChangeDeps {
   const repoFor = async (workspaceId: string) => (await import('./workflow/github-facts')).workspaceRepo(workspaceId);
 
   return {
@@ -48,27 +67,14 @@ export function fixNoChangeDeps(): FixNoChangeDeps {
 
     async recordNoChange({ task, start, mismatch, summary }) {
       const marker = { startHeadSha: start.startHeadSha, family: start.family, iteration: start.iteration, summary: summary?.slice(0, SUMMARY_MAX) ?? null };
-      await db
-        .update(tasks)
-        .set({
-          result: sql`jsonb_set(COALESCE(${tasks.result}, '{}'::jsonb), '{mismatch}',
-            (CASE WHEN jsonb_typeof(${tasks.result}->'mismatch') = 'array' THEN ${tasks.result}->'mismatch' ELSE '[]'::jsonb END) || ${JSON.stringify([mismatch])}::jsonb)`,
-          context: sql`COALESCE(${tasks.context}, '{}'::jsonb) || jsonb_build_object('fixNoChange', ${JSON.stringify(marker)}::jsonb)`,
-        })
-        .where(and(eq(tasks.id, task.id), sql`NOT (COALESCE(${tasks.context}, '{}'::jsonb) ? 'fixNoChange')`));
+      await hooks.recordNoChange({ taskId: task.id, mismatch, marker });
     },
 
     async announce({ task, prNumber, entry, linkTaskId }) {
       try {
         const repo = await repoFor(task.workspaceId);
         if (!repo) return;
-        await appendPrActivity({
-          ...repo,
-          prNumber,
-          entry: { ...entry, taskUrl: entry.taskUrl ?? taskActivityUrl(linkTaskId) },
-          onlyIfPresent: true,
-          workspaceId: task.workspaceId,
-        });
+        await hooks.announce({ ...repo, prNumber, entry, linkTaskId, workspaceId: task.workspaceId });
       } catch (err) {
         console.warn(`[fix-no-change] could not update the activity comment for task ${task.id}:`, err instanceof Error ? err.message : err);
       }
@@ -77,20 +83,18 @@ export function fixNoChangeDeps(): FixNoChangeDeps {
     async escalate({ task, start, feedback }) {
       const repo = await repoFor(task.workspaceId);
       if (!repo) return;
-      const { escalateReviewerExhaustion } = await import('./auto-merge');
-      await escalateReviewerExhaustion(
-        task.parentTaskId ?? task.id,
-        repo.repoFullName,
-        start.prNumber,
-        start.startHeadSha,
-        start.maxIterations ?? start.iteration ?? 3,
+      await hooks.escalate({
+        taskId: task.parentTaskId ?? task.id,
+        repoFullName: repo.repoFullName,
+        prNumber: start.prNumber,
+        headSha: start.startHeadSha,
+        maxIterations: start.maxIterations ?? start.iteration ?? 3,
         feedback,
-      );
+      });
     },
 
     async requeue({ task, start, iteration, maxIterations }) {
-      const { checkDispatch } = await import('./supersession');
-      const guard = await checkDispatch({
+      const guard = await hooks.checkDispatch({
         kind: 'fix',
         workspaceId: task.workspaceId,
         prNumber: start.prNumber,

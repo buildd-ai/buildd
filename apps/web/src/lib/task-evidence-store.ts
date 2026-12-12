@@ -166,3 +166,25 @@ export async function persistTaskEvidence(
     return null;
   }
 }
+
+/**
+ * Mark a review or CI fix that completed with its PR head where it started
+ * (lib/fix-no-change.ts): its `fix_head_unchanged` mismatch flag appended to
+ * `result.mismatch`, and the start head kept in `context.fixNoChange`. Once
+ * per task: a repeated completion writes nothing. Not a lifecycle write: the
+ * task's status is the attempt's own, set by the completion that called this.
+ */
+export async function recordFixNoChangeMark(p: {
+  taskId: string;
+  mismatch: TaskMismatch;
+  marker: Record<string, unknown>;
+}): Promise<void> {
+  await db
+    .update(tasks)
+    .set({
+      result: sql`jsonb_set(COALESCE(${tasks.result}, '{}'::jsonb), '{mismatch}',
+        (CASE WHEN jsonb_typeof(${tasks.result}->'mismatch') = 'array' THEN ${tasks.result}->'mismatch' ELSE '[]'::jsonb END) || ${JSON.stringify([p.mismatch])}::jsonb)`,
+      context: sql`COALESCE(${tasks.context}, '{}'::jsonb) || jsonb_build_object('fixNoChange', ${JSON.stringify(p.marker)}::jsonb)`,
+    })
+    .where(and(eq(tasks.id, p.taskId), sql`NOT (COALESCE(${tasks.context}, '{}'::jsonb) ? 'fixNoChange')`));
+}
