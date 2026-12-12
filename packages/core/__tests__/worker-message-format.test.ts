@@ -140,9 +140,30 @@ describe('human answer rendering', () => {
 describe('describeInjectedMessage: who a follow-up came from', () => {
   const { describeInjectedMessage } = require('../worker-message-format') as typeof import('../worker-message-format');
 
-  it('names a rendered agent message as an agent message, with its type and sender', () => {
+  // Mission History R-10 / AC-9: the kind and the TITLE of the sending task,
+  // never "agent message ... from task <short id>".
+  it('labels a path release from another task with its kind and the sending task\'s title', () => {
+    const text = formatWorkerMessages([{ ...released('merged'), fromTaskTitle: 'Rework the schema (v2)' }]);
+    expect(describeInjectedMessage(text)).toEqual({ source: 'agent', label: 'Path released by Rework the schema (v2)' });
+  });
+
+  it('labels a question and an answer from another task by the sender\'s title', () => {
+    const q: WorkerMessage = { id: 'q1', type: 'question', fromTaskId: 'task-sender', fromTaskTitle: 'Add "quoted" auth', sentAt: '2026-09-05T00:00:00.000Z', hopCount: 0, body: { text: 'Which auth?' } };
+    expect(describeInjectedMessage(formatWorkerMessages([q])).label).toBe('Question from Add "quoted" auth');
+    const a: WorkerMessage = { ...q, id: 'a1', type: 'answer', body: { text: 'JWT' } };
+    expect(describeInjectedMessage(formatWorkerMessages([a])).label).toBe('Answer from Add "quoted" auth');
+  });
+
+  it('never reads "agent message" or a bare id when the sender\'s title is known', () => {
+    const text = formatWorkerMessages([{ ...released('merged'), fromTaskTitle: 'Rework the schema' }]);
+    const { label } = describeInjectedMessage(text);
+    expect(label).not.toMatch(/agent message/i);
+    expect(label).not.toContain('task-hol');
+  });
+
+  it('falls back to the sender\'s short id only when an older envelope has no title', () => {
     const text = formatWorkerMessages([released('merged')]);
-    expect(describeInjectedMessage(text)).toEqual({ source: 'agent', label: 'Agent message: path released, from task task-hol' });
+    expect(describeInjectedMessage(text)).toEqual({ source: 'agent', label: 'Path released by task task-hol' });
   });
 
   it('keeps several batched agent messages as one agent message', () => {

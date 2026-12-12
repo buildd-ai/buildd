@@ -5680,3 +5680,26 @@ export interface TeamEmbeddingUsage {
   /** Last 30 days by provider, key and model, largest first. */
   byModel: EmbeddingUsageByModel[];
 }
+
+/** How a spec revision was approved, as recorded with the approval. `conversation` is approval by the owner's own message. */
+export type SpecApprovedVia = 'dashboard' | 'mcp' | 'chat' | 'conversation' | 'check';
+
+/** The link recorded on a revision approved in a conversation. */
+export interface SpecApprovalConversationLink {
+  conversationId: string;
+  messageId: string;
+  /** ISO time the owner's message was written. */
+  messageAt: string;
+}
+
+/** POST /api/specs/[specId]/approve/conversation */
+export interface ApproveSpecInConversationRequest {
+  revision: number;
+  expectedVersion: number;
+  conversationId: string;
+  messageId: string;
+  /** Criterion id → short source reference within the conversation. */
+  criterionSources?: Record<string, string>;
+  overrideReason?: string;
+  retire?: unknown;
+}

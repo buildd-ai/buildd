@@ -231,14 +231,24 @@ NOT silently become a claim gate.
 - Threshold alerts fire once per threshold per month; a new UTC month resets
   both the running total and the alert set
   (`packages/core/budget-alerts.ts`, `BUDGET_ALERT_THRESHOLDS`).
-- The monthly budget is **advisory**. Crossing it fires an alert and updates the
-  forecast; no claim gate reads `teams.monthlyCostUsd`. The only spend-derived
-  hard stops are the per-mission `costBudgetUsd` gate and the per-provider walls
-  below.
+- The pool and the monthly budget's spend are two figures. The pool
+  (`teams.monthlyCostUsd`) is plan usage, every basis except `real`, and drives
+  the threshold alerts. The spend the team monthly budget (`monthlyBudgetUsd`)
+  shows is the team's **real** (per-token) spend this UTC month, summed from
+  worker rows by `getRealMonthSpendUsd` over every workspace of the team; virtual,
+  `mixed`, `unknown` and NULL rows never count toward it. The Health budget row,
+  the forecast's monthly line and the organizer context's budget line read it
+  (`apps/web/src/lib/budget-forecast.ts`,
+  `apps/web/src/lib/workspace-state-context.ts`).
+- The monthly budget is **advisory**. Crossing it updates the forecast; no
+  claim gate reads `teams.monthlyCostUsd` or the month's real spend. The only
+  spend-derived hard stops are the `api` daily cost gate, the per-mission
+  `costBudgetUsd` gate and the per-provider walls (next sections).
 - `getBudgetForecast` never throws: each block is independently `catch`-guarded
-  and returns partial data, and burn rate is derived from workers with
-  `costUsd > 0` in a 24h trailing window with an explicit confidence level
-  (`apps/web/src/lib/budget-forecast.ts`).
+  and returns partial data. Its burn rate projects the monthly budget, so it
+  reads the same rows the budget counts (team-wide, `real` only), from workers
+  with `costUsd > 0` started in a 24h trailing window, with an explicit
+  confidence level (`apps/web/src/lib/budget-forecast.ts`).
 
 **Acceptance criteria**:
 - AC-8: GIVEN a worker reporting `costUsd: 0` with a populated
@@ -258,6 +268,10 @@ NOT silently become a claim gate.
 - AC-11: GIVEN an account with no `teamId` WHEN `GET /api/health/budget` is
   called THEN the server returns HTTP 400, and GIVEN a `workspaceId` that is not
   a UUID THEN it returns HTTP 400 naming the expected form.
+- AC-27: GIVEN a team with a monthly budget WHEN its forecast is computed THEN
+  both the month's spend and the 24h burn rate read only the team's `real`
+  worker rows, so plan usage never sets a depletion date and real spend always
+  does.
 
 **Code surface**:
 - Pure logic: `packages/core/budget-alerts.ts` (`applyBudgetUsage`,
@@ -283,11 +297,16 @@ defers that task and reports the reason.
 - Account-wide gates run before any task is examined and return HTTP 429 with a
   `limit`/`current` pair (`apps/web/src/app/api/workers/claim/route.ts`):
   `maxConcurrentWorkers` for every auth type,
-  `maxCostPerDay` vs `totalCost` for `authType = 'api'`,
+  `maxCostPerDay` vs today's spend for `authType = 'api'`,
   `maxConcurrentSessions` vs `activeSessions` for `authType = 'oauth'`.
-  A gate MUST NOT be applied to the other auth type. Nothing writes or resets
-  `accounts.totalCost`, so the daily cost gate never trips today (see
-  Verification gaps).
+  A gate MUST NOT be applied to the other auth type.
+- An `api` account's spend today is the sum of `costUsd` over its own `real`
+  worker rows started since UTC midnight, the same basis as the monthly budget,
+  read in one aggregate only when the account has a `maxCostPerDay`
+  (`apps/web/src/lib/account-day-spend.ts`). It is computed, not counted:
+  `accounts.totalCost` is not read, so there is no counter to drift or reset.
+  Because a running worker's cost is written as it reports, a worker already
+  running is not stopped; the gate refuses the next claim.
 - `maxConcurrentWorkers` is the number of slots the account's runners are
   assigned, not a cap on a person. A verified interactive session (the
   `verifyInteractiveSession` marker) is never refused by it or by
@@ -304,8 +323,11 @@ defers that task and reports the reason.
 - Per-task limits are **soft**: they `continue` the dispatch loop, increment a
   named counter in `deferrals`, and leave the task `pending`
   (`route.ts`). No soft limit may mark a task `failed`.
-- One pressure signal drives model routing: `totalCost / maxCostPerDay` for
-  `api` accounts, seen by the router as `dailyBudgetPct` (`route.ts`). The
+- One pressure signal drives model routing: today's spend / `maxCostPerDay` for
+  `api` accounts, from the same read as the gate, seen by the router as
+  `dailyBudgetPct` (`route.ts`). The queue-stall watchdog's pacing probe takes
+  the highest such share across the team's capped `api` accounts, in one grouped
+  read (`apps/web/src/lib/pacing-stall.ts`). The
   router downshifts tiers in bands and returns `paused` for priority-0 work at
   ≥ 95%, which becomes a `routing_paused` deferral
   (`packages/core/model-router.ts`, `route.ts`).
@@ -324,8 +346,8 @@ defers that task and reports the reason.
   `apps/web/src/app/api/workers/claim/mission-budget-gate.ts`).
 
 **Acceptance criteria**:
-- AC-12: GIVEN an `api` account whose `totalCost` is at or above
-  `maxCostPerDay` WHEN `POST /api/workers/claim` is called THEN the server
+- AC-12: GIVEN an `api` account whose `real` worker spend since UTC midnight is
+  at or above `maxCostPerDay` WHEN `POST /api/workers/claim` is called THEN the server
   returns HTTP 429 with `error: "Daily cost limit exceeded"` and no worker row
   is created.
 - AC-13: GIVEN an `oauth` account at `maxConcurrentSessions` WHEN a claim is
@@ -344,6 +366,8 @@ defers that task and reports the reason.
 - Gates: `apps/web/src/app/api/workers/claim/route.ts` (account-wide) (mission gates) (provider walls)
   (router pause)
 - Router: `packages/core/model-router.ts` (`resolveEffectiveModel`)
+- Daily spend: `apps/web/src/lib/account-day-spend.ts`
+  (`getAccountRealDaySpendUsd`, `getRealDaySpendByAccount`)
 - Schema: `packages/core/db/schema.ts` (`maxCostPerDay`, `totalCost`,
   `maxConcurrentSessions`, `activeSessions`) (`missions.costBudgetUsd`)
 
@@ -478,7 +502,8 @@ symbol or test that closed it.
 
 | Gap | Status | Evidence |
 | --- | --- | --- |
-| `accounts.totalCost` has no writer and nothing resets it daily. The `api` daily cost gate (`daily_cost_limit` in the claim route, refused through `accountLimitRefusal`) and the `api` branch of `dailyBudgetPct` read a column that never moves, so the gate never trips in practice. Tests pass only because they set `totalCost` on a mocked account. The daily cost gate criterion in `auth-oauth-boundaries.md` describes it as live. | open | Writers: none (`git grep totalCost` finds reads only, in the claim route and `pacing-stall.ts`). Readers: claim route, `pacing-stall.ts`, Settings runner tokens. |
+| `accounts.totalCost` has no writer and nothing resets it daily. The `api` daily cost gate (`daily_cost_limit` in the claim route, refused through `accountLimitRefusal`) and the `api` branch of `dailyBudgetPct` read a column that never moves, so the gate never trips in practice. Tests pass only because they set `totalCost` on a mocked account. | fixed | The gate, `dailyBudgetPct` and the pacing probe read today's real spend from worker rows (`apps/web/src/lib/account-day-spend.ts`); pinned by `apps/web/src/app/api/workers/claim/route.test.ts` (a `totalCost` of `0` with spend over the cap is refused) and `apps/web/src/lib/pacing-stall.test.ts`. The column itself is now read only by Settings runner tokens, which still shows it. |
+| The budget's threshold alerts and its shown spend use different bases. Alerts fire on the pool (`teams.monthlyCostUsd`, every basis except `real`) against `monthlyBudgetUsd`, while the Health budget row and the forecast show real spend against the same `monthlyBudgetUsd`. A team on plan logins can be alerted at 80% while its budget row shows no spend. | open | `applyBudgetUsage` call in the worker PATCH route; `getRealMonthSpendUsd` in `apps/web/src/lib/budget-forecast.ts`. |
 | The account-level `monthlyBudgetUsd` / `monthlyCostUsd` / `budgetAlertsSent` columns have no writer. Only the `teams` copies are read and written; the account copies are dead duplicates a reader can mistake for truth. | open | `accounts` vs `teams` in `packages/core/db/schema.ts`; the accumulator in the worker PATCH route writes `teams` only. |
 | The runner never reported `costUsd`, so `workers.costUsd` kept its `0` default for runner-executed work. | fixed | `buildTerminalAttributionPayload` (`apps/runner/src/terminal-attribution.ts`) sends `costUsd` whenever the backend reported real spend, plus `costBasis`, `actualModel` and the token tally; `METRICS_ONLY_FIELDS` re-sends them after a refused terminal PATCH. Pinned by `apps/runner/__tests__/unit/terminal-metrics-patch.test.ts`. |
 | No test drives the mission budget gate (`getMissionSpendUsd`, `mission-budget-gate.ts`) from a real runner cost report; "mission budget exhausts" is asserted only against injected costs. | open | `apps/web/src/lib/mission-budget.ts`, `apps/web/src/app/api/workers/claim/mission-budget-gate.ts`. |
