@@ -82,3 +82,42 @@ describe('KnowledgeHealthSection: ingest switch', () => {
     expect(host.textContent).toContain('Stale');
   });
 });
+
+function embedding(over: Record<string, unknown> = {}) {
+  return {
+    provider: 'openrouter', model: 'qwen/qwen3-embedding-8b', dimensions: 1024, credential: 'present',
+    source: 'team', unavailable: null, reembed: { state: 'current', pending: 0, running: 0, failed: 0 }, namespaces: [],
+    ...over,
+  };
+}
+
+describe('KnowledgeHealthSection: embeddings', () => {
+  it('names the provider, model and size the workspace embeds with', async () => {
+    serve({ health: health({ lastIngestByRepo: [] }), voyageBudget: null, ingest: null, embedding: embedding() });
+    await render();
+    const line = host.querySelector('[data-testid="knowledge-embedding"]');
+    expect(line?.textContent).toContain('OpenRouter');
+    expect(line?.textContent).toContain('qwen/qwen3-embedding-8b');
+    expect(line?.textContent).toContain('1024');
+  });
+
+  it('a Voyage budget that does not apply shows no keyword-only notice', async () => {
+    serve({
+      health: health({ lastIngestByRepo: [] }), ingest: null, embedding: embedding(),
+      voyageBudget: { applies: false, state: 'not_applicable', message: null },
+    });
+    await render();
+    expect(host.querySelector('[data-testid="voyage-budget-notice"]')).toBeNull();
+  });
+
+  it('says why a pick cannot embed, and a pending re-embed', async () => {
+    serve({
+      health: health({ lastIngestByRepo: [] }), voyageBudget: null, ingest: null,
+      embedding: embedding({ credential: 'missing', unavailable: 'OpenRouter has no usable key', reembed: { state: 'pending', pending: 2, running: 0, failed: 0 } }),
+    });
+    await render();
+    const line = host.querySelector('[data-testid="knowledge-embedding"]');
+    expect(line?.textContent).toContain('OpenRouter has no usable key');
+    expect(line?.textContent).toContain('Re-embed pending');
+  });
+});

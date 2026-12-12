@@ -23,9 +23,14 @@ mock.module('@/lib/team-access', () => ({
 // Mock the knowledge-store barrel so the route's DB aggregation is controllable
 // and never touches a real Postgres connection.
 const mockGetWorkspaceVoyageBudget = mock(async () => null as unknown);
+const mockGetWorkspaceEmbeddingStatus = mock(async () => null as unknown);
+// The scoping rule is the real one: the route must apply it, not reimplement it.
+const { scopeVoyageBudgetToEmbedding } = await import('@buildd/core/knowledge-store/embedding-status');
 mock.module('@buildd/core/knowledge-store', () => ({
   getKnowledgeHealth: mockGetKnowledgeHealth,
   getWorkspaceVoyageBudget: mockGetWorkspaceVoyageBudget,
+  getWorkspaceEmbeddingStatus: mockGetWorkspaceEmbeddingStatus,
+  scopeVoyageBudgetToEmbedding,
 }));
 
 const mockGetIngestSwitchHealth = mock(async () => ({ enabled: true, skippedJobs: 0 }) as any);
@@ -65,13 +70,47 @@ describe('GET /api/workspaces/[id]/knowledge-health: Voyage budget notice', () =
     mockGetKnowledgeHealth.mockReset();
     mockGetKnowledgeHealth.mockResolvedValue(SAMPLE_HEALTH);
     mockGetWorkspaceVoyageBudget.mockReset();
+    mockGetWorkspaceEmbeddingStatus.mockReset();
+    mockGetWorkspaceEmbeddingStatus.mockResolvedValue(null);
   });
 
   it('returns where the team stands beside the health', async () => {
     const status = { enforced: true, state: 'over', message: 'used its budget' };
     mockGetWorkspaceVoyageBudget.mockResolvedValue(status);
     const res = await GET(createMockRequest({ authorization: 'Bearer bld_x' }), { params: mockParams });
-    expect((await res.json()).voyageBudget).toEqual(status);
+    expect((await res.json()).voyageBudget).toEqual({ ...status, applies: true });
+  });
+
+  it('a team embedding through OpenRouter is not told it runs lexical-only', async () => {
+    mockGetWorkspaceVoyageBudget.mockResolvedValue({
+      enforced: true, state: 'lexical_only', used: { embed: 0, rerank: 0 }, caps: { embed: 0, rerank: 0 },
+      resetsAt: '2027-01-01T00:00:00.000Z', message: 'Knowledge search runs on keywords on this plan.',
+    });
+    const embedding = {
+      provider: 'openrouter', model: 'qwen/qwen3-embedding-8b', dimensions: 1024, credential: 'present',
+      source: 'team', unavailable: null, reembed: { state: 'current', pending: 0, running: 0, failed: 0 }, namespaces: [],
+    };
+    mockGetWorkspaceEmbeddingStatus.mockResolvedValue(embedding);
+    const res = await GET(createMockRequest({ authorization: 'Bearer bld_x' }), { params: mockParams });
+    const data = await res.json();
+    expect(data.embedding).toEqual(embedding);
+    expect(data.voyageBudget).toMatchObject({ applies: false, state: 'not_applicable', message: null });
+    expect(mockGetWorkspaceEmbeddingStatus).toHaveBeenCalledWith('ws-1');
+  });
+
+  it('a Voyage workspace keeps its lexical_only notice', async () => {
+    mockGetWorkspaceVoyageBudget.mockResolvedValue({ enforced: true, state: 'lexical_only', message: 'keywords' });
+    mockGetWorkspaceEmbeddingStatus.mockResolvedValue({ provider: 'voyage' });
+    const res = await GET(createMockRequest({ authorization: 'Bearer bld_x' }), { params: mockParams });
+    expect((await res.json()).voyageBudget).toMatchObject({ applies: true, state: 'lexical_only', message: 'keywords' });
+  });
+
+  it('still serves the health when the embedding status cannot be read', async () => {
+    mockGetWorkspaceVoyageBudget.mockResolvedValue(null);
+    mockGetWorkspaceEmbeddingStatus.mockRejectedValue(new Error('db down'));
+    const res = await GET(createMockRequest({ authorization: 'Bearer bld_x' }), { params: mockParams });
+    expect(res.status).toBe(200);
+    expect((await res.json()).embedding).toBeNull();
   });
 
   it('still serves the health when the budget cannot be read', async () => {
