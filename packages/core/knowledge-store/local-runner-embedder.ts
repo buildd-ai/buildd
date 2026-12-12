@@ -73,6 +73,8 @@ export class LocalRunnerEmbedder implements Embedder {
 
     const surface = inputType === 'query' ? 'query' : call.caller === REEMBED_CALLER ? 'reembed' : 'ingest';
     let tokens = 0;
+    let estimatedTokens = 0;
+    let vectorsOut = 0;
     try {
       const run = this.opts.run ?? (await import('../model-relay/runner')).runRelayJob;
       const out: number[][] = new Array(texts.length);
@@ -104,7 +106,16 @@ export class LocalRunnerEmbedder implements Embedder {
           return null;
         }
         indexes.forEach((textIndex, j) => { out[textIndex] = vectors[j]; });
-        tokens += typeof result.promptTokens === 'number' && result.promptTokens > 0 ? result.promptTokens : 0;
+        // A runner that reports no count is recorded at the estimate, so the run
+        // still shows in usage (it is free either way: keySource `unmetered`).
+        if (typeof result.promptTokens === 'number' && result.promptTokens > 0) {
+          tokens += result.promptTokens;
+        } else {
+          const estimate = inputs.reduce((s, t) => s + estimateEmbedTokens(t), 0);
+          tokens += estimate;
+          estimatedTokens += estimate;
+        }
+        vectorsOut += vectors.length;
       }
       return out;
     } catch (err) {
@@ -112,7 +123,7 @@ export class LocalRunnerEmbedder implements Embedder {
       tokens = 0;
       return null;
     } finally {
-      permit.settle(tokens);
+      permit.settle(tokens, { vectors: vectorsOut, estimatedTokens });
     }
   }
 }

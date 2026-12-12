@@ -51,6 +51,8 @@ export interface EmbeddingConfig {
   maxBatch: number | null;
   /** Where the config came from. `secret`: a deprecated `embedding_endpoint` row. */
   source: 'env' | 'secret' | 'team';
+  /** A team pick's provider (`openrouter`, `openai`, `litellm`), recorded on usage rows. Absent: env or a legacy secret. */
+  vendor?: EmbeddingCredentialProvider | null;
   /** The team's pick cannot be used (no key, no runner): why. The namespace runs lexical-only. */
   unavailable?: string | null;
   /**
@@ -202,12 +204,13 @@ export function getEmbedderForCorpus(corpus: Corpus, cfg: EmbeddingConfig, fallb
     }
     return null;
   }
-  const key = JSON.stringify([cfg.baseUrl, cfg.model, cfg.apiKey, cfg.queryPrefix, cfg.docPrefix, cfg.matryoshka, cfg.unmetered, cfg.timeoutMs, cfg.maxBatch]);
+  const key = JSON.stringify([cfg.baseUrl, cfg.model, cfg.apiKey, cfg.queryPrefix, cfg.docPrefix, cfg.matryoshka, cfg.unmetered, cfg.timeoutMs, cfg.maxBatch, cfg.vendor ?? null]);
   let embedder = endpointEmbedders.get(key);
   if (!embedder) {
     embedder = new OpenAICompatibleEmbedder({
       baseUrl: cfg.baseUrl, model: cfg.model, apiKey: cfg.apiKey, queryPrefix: cfg.queryPrefix, docPrefix: cfg.docPrefix,
       matryoshka: cfg.matryoshka, unmetered: cfg.unmetered, timeoutMs: cfg.timeoutMs, maxBatch: cfg.maxBatch,
+      vendor: cfg.vendor ?? null,
     });
     if (endpointEmbedders.size >= ENDPOINT_EMBEDDERS_MAX) endpointEmbedders.delete(endpointEmbedders.keys().next().value as string);
     endpointEmbedders.set(key, embedder);
@@ -284,6 +287,7 @@ async function teamConfig(
   const base: EmbeddingConfig = {
     provider: 'openai_compat', baseUrl: null, model: choice.model, apiKey: null, queryPrefix: '', docPrefix: '',
     matryoshka: false, pricePerMTokens: null, unmetered: false, timeoutMs: null, maxBatch: null, source: 'team', unavailable: null,
+    vendor: provider,
   };
   let cred: EmbeddingCredential | null = null;
   try {

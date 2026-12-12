@@ -4,6 +4,7 @@ import { getCurrentUser } from '@/lib/auth-helpers';
 import { authenticateApiKey } from '@/lib/api-auth';
 import { verifyWorkspaceAccess, verifyAccountWorkspaceAccess } from '@/lib/team-access';
 import { getIngestSwitchHealth } from '@/lib/knowledge-ingest-switch';
+import { loadWorkspaceEmbeddingUsage } from '@/lib/team-embedding-usage';
 
 // Read-only. Workspace-scoped auth mirrors the skills route: OAuth/session users
 // must be workspace members; API keys must belong to the workspace's team; dev
@@ -50,15 +51,21 @@ export async function GET(
     }
 
     try {
-        const [health, voyageBudget, ingest] = await Promise.all([
+        const [health, voyageBudget, ingest, embeddingUsage] = await Promise.all([
             getKnowledgeHealth(id),
             // A notice, not the page: failing to read it never hides the health panel.
             getWorkspaceVoyageBudget(id).catch(() => null),
             // The per-workspace ingest switch and how many jobs it skipped. Same
             // rule as the budget: unreadable means the panel shows no switch state.
             getIngestSwitchHealth(id).catch(() => null),
+            // Team-level: embedding tokens, requests, vectors and estimated cost
+            // for the last 1/7/30 days, by provider and whose key paid. Same rule.
+            loadWorkspaceEmbeddingUsage(id).catch((err) => {
+                console.warn('[knowledge-health] embedding usage unavailable:', err instanceof Error ? err.message : err);
+                return null;
+            }),
         ]);
-        return NextResponse.json({ health, voyageBudget, ingest });
+        return NextResponse.json({ health, voyageBudget, ingest, embeddingUsage });
     } catch (error) {
         console.error('Knowledge health error:', error);
         return NextResponse.json({ error: 'Failed to load knowledge health' }, { status: 500 });

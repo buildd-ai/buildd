@@ -16,13 +16,14 @@ const CALL = { namespace: 'ws-1:memory', caller: 'test' };
 function guard(allow = true) {
   const admitted: VoyageRequest[] = [];
   const settled: number[] = [];
+  const details: Array<{ vectors?: number; estimatedTokens?: number } | undefined> = [];
   const g: VoyageGuard = {
     async admit(r) {
       admitted.push(r);
-      return allow ? { settle: t => { settled.push(t); } } : null;
+      return allow ? { settle: (t, d) => { settled.push(t); details.push(d); } } : null;
     },
   };
-  return { g, admitted, settled };
+  return { g, admitted, settled, details };
 }
 
 const vec = (n: number, fill = 0.5) => Array.from({ length: n }, () => fill);
@@ -211,6 +212,22 @@ describe('spend guard', () => {
     await e.embed(['abcdef'], 'document', CALL);
     expect(gd.admitted[0].unmetered).toBe(true);
     expect(gd.settled).toEqual([2]);
+  });
+
+  it('reports the vectors returned, and nothing estimated when the server reports usage', async () => {
+    const { e, details, admitted } = make({ vendor: 'openrouter' });
+    await e.embed(['a', 'b', 'c'], 'document', CALL);
+    expect(admitted[0].vendor).toBe('openrouter');
+    expect(details).toEqual([{ vectors: 3, estimatedTokens: 0 }]);
+  });
+
+  it('marks the tokens as estimated when the server reports no usage', async () => {
+    const s = server(body => Response.json({ data: body.input.map((_: string, index: number) => ({ index, embedding: vec(1024) })) }));
+    const gd = guard();
+    const e = new OpenAICompatibleEmbedder({ baseUrl: 'https://embed.test', model: 'm', fetch: s.f, guard: gd.g });
+    await e.embed(['abcdef'], 'document', CALL);
+    expect(gd.settled).toEqual([2]);
+    expect(gd.details).toEqual([{ vectors: 1, estimatedTokens: 2 }]);
   });
 
   it('makes no request when the guard refuses', async () => {

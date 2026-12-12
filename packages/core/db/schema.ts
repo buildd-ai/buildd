@@ -4824,8 +4824,10 @@ export const voyageUsageMonthly = pgTable('voyage_usage_monthly', {
   pk: primaryKey({ columns: [t.teamId, t.month, t.kind] }),
 }));
 
-// Voyage spend by who caused it: real `usage.total_tokens` per day, model, corpus,
-// caller and key. Bounded by those keys, and holds no content.
+// Embedding and rerank spend by who caused it: tokens per day, model, corpus,
+// caller, key and provider (the name says Voyage; it also covers every
+// embedding provider, see docs/specs/voyage-spend-guard.md R-9). Bounded by
+// those keys, and holds no content.
 export const voyageUsageDaily = pgTable('voyage_usage_daily', {
   day: date('day').notNull(),
   teamId: uuid('team_id').references(() => teams.id, { onDelete: 'cascade' }).notNull(),
@@ -4833,12 +4835,23 @@ export const voyageUsageDaily = pgTable('voyage_usage_daily', {
   model: text('model').notNull(),
   corpus: text('corpus').notNull(),
   caller: text('caller').notNull(),
-  /** Whose key paid: buildd's, or the team's own. */
-  keySource: text('key_source').notNull().$type<'platform' | 'byok'>(),
+  /** Whose key paid: buildd's, the team's own Voyage key, an endpoint's, or nobody's. */
+  keySource: text('key_source').notNull().$type<'platform' | 'byok' | 'endpoint' | 'unmetered'>(),
+  /**
+   * The embedding provider that served the calls: `voyage`, `local_runner`, or
+   * the team's picked endpoint (`openrouter`, `openai`, `litellm`). Empty: an
+   * endpoint configured by the deployment, or a row from before this was kept.
+   */
+  embeddingProvider: text('embedding_provider').notNull().default(''),
+  /** Provider-reported tokens where the API returns usage; otherwise the estimate, counted in estimatedTokens too. */
   tokens: bigint('tokens', { mode: 'number' }).notNull().default(0),
+  /** Requests (one settled call can be several HTTP requests). */
   calls: bigint('calls', { mode: 'number' }).notNull().default(0),
+  vectors: bigint('vectors', { mode: 'number' }).notNull().default(0),
+  /** The part of `tokens` that is an estimate because the API reported no usage. */
+  estimatedTokens: bigint('estimated_tokens', { mode: 'number' }).notNull().default(0),
 }, (t) => ({
-  pk: primaryKey({ columns: [t.day, t.teamId, t.kind, t.model, t.corpus, t.caller, t.keySource] }),
+  pk: primaryKey({ columns: [t.day, t.teamId, t.kind, t.model, t.corpus, t.caller, t.keySource, t.embeddingProvider] }),
 }));
 
 // Relay queue (docs/specs/local-runner-provider.md §3): embed and chat jobs
