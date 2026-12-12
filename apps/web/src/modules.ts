@@ -1,4 +1,5 @@
 import { claimAreaClass } from '@buildd/core/orchestration-claim-learning-evidence';
+import type { FixNoChangeHooks } from '@/lib/fix-no-change-deps';
 import { CLAIM_HOLD_DECISION } from '@buildd/core/orchestration-claim-decision';
 import type { RunProgressReaders } from '@/lib/run-progress-read';
 import { readPrReviewStatus } from '@/lib/pr-review-request';
@@ -326,6 +327,24 @@ export const MISSION_SCOPE_ANSWER = {
 export const TIER_MODEL = {
   resolve: async (tier: import('@buildd/core/model-tier-registry').Tier, teamId: string | null, workspaceId: string) =>
     (await (await import('@buildd/core/model-tier-registry')).resolveTierEntry(tier, teamId, workspaceId, 'agent')).model,
+};
+
+/**
+ * The module slots of a fix that made no change (lib/fix-no-change-deps.ts):
+ * the no-change mark in the run evidence (knowledge), the PR activity row, the
+ * reviewer escalation and the dispatch guard (reviews). The worker PATCH passes
+ * them to `fixNoChangeDeps`.
+ */
+export const FIX_NO_CHANGE_HOOKS: FixNoChangeHooks = {
+  recordNoChange: async (p) => (await import('@/lib/task-evidence-store')).recordFixNoChangeMark(p),
+  announce: async ({ linkTaskId, entry, ...rest }) => {
+    const { appendPrActivity, taskActivityUrl } = await import('@/lib/pr-activity-comment');
+    await appendPrActivity({ ...rest, entry: { ...entry, taskUrl: entry.taskUrl ?? taskActivityUrl(linkTaskId) }, onlyIfPresent: true });
+  },
+  escalate: async (p) => (await import('@/lib/auto-merge')).escalateReviewerExhaustion(
+    p.taskId, p.repoFullName, p.prNumber, p.headSha, p.maxIterations, p.feedback,
+  ),
+  checkDispatch: async (p) => (await import('@/lib/supersession')).checkDispatch(p),
 };
 
 /**
