@@ -29,15 +29,18 @@ import type { KernelView } from './types';
  * Null when the head shows anything else: a verdict, an approval or a failure stands as written,
  * and a head with no status gets none.
  *
- * `success`, worded as no verdict: the PR can no longer merge on this check, and a pending or red
- * mark on a closed PR reads as a review that is still running or one that refused it. The host
- * writes it only when no open PR has this same head, because a commit status belongs to the SHA,
- * not the PR, and an open PR at this head would read it as its own (never success without a gate).
+ * Merged: `success`, worded as no verdict. The head is in the base branch, so no other PR can
+ * land it on this check, and a pending or red mark on a merged PR reads as a review still running
+ * or one that refused it. Closed without merging: `failure`. The same SHA can come back on a new
+ * PR (a branch closed and opened again), and a PR buildd does not answer for keeps whatever the
+ * head shows, so a success there would pass a required check with no review. A red mark on a
+ * closed PR costs nothing, and any PR buildd answers for at that head is written over.
+ * The host also writes neither while another open PR has this head (a status belongs to the SHA).
  */
 export function closedHeadStatus(sha: string, merged: boolean, shown: { state: string } | null): LandingStatus | null {
   if (!shown || shown.state !== 'pending') return null;
-  const how = merged ? 'merged' : 'closed without merging';
-  return { state: 'success', sha, description: clip(`${T.closed}: the PR was ${how} before a review of ${short(sha)} finished; no verdict`) };
+  if (merged) return { state: 'success', sha, description: clip(`${T.closed}: the PR was merged before a review of ${short(sha)} finished; no verdict`) };
+  return { state: 'failure', sha, description: clip(`${T.closed}: the PR was closed without merging before a review of ${short(sha)} finished; no verdict`) };
 }
 
 /** Whether anyone asked buildd to review a PR no delivery owns. */

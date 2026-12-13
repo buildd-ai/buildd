@@ -461,7 +461,7 @@ export async function publishOpenPrHead(
   return outcome;
 }
 
-export type ClosedHeadOutcome = 'settled' | 'unchanged' | 'skipped_unlinked' | 'skipped_gone' | 'skipped_open' | 'skipped_shared_head';
+export type ClosedHeadOutcome = 'settled' | 'reopened' | 'unchanged' | 'skipped_unlinked' | 'skipped_gone' | 'skipped_open' | 'skipped_shared_head';
 
 /** The open PRs whose head is `sha` (null: GitHub could not say). */
 async function openPullsAtLive(installationId: number, repoFullName: string, sha: string): Promise<Array<{ number: number }> | null> {
@@ -479,12 +479,15 @@ async function openPullsAtLive(installationId: number, repoFullName: string, sha
  * Reads the PR as GitHub shows it now, not the payload: a PR reopened since is skipped (its open-PR
  * path answers it). Writes only over `pending` (`closedHeadStatus`), so a verdict stands, and never
  * when another open PR has the same head (a status belongs to the SHA), or when that cannot be read.
+ * After writing it reads the PR again: one reopened meanwhile gets the open-PR answer back
+ * (`publishOpenPrHead`), so a fast close-and-reopen never keeps the closed answer.
  */
 export async function settleClosedPrHead(
   p: { installationId: number; repoFullName: string; prNumber: number },
   deps: Pick<OpenPrStatusDeps, 'exec' | 'repos' | 'statusOf' | 'publish'> & {
     getPull?: (installationId: number, repoFullName: string, prNumber: number) => Promise<(OpenPull & { state?: string; merged?: boolean }) | null>;
     openPullsAt?: (installationId: number, repoFullName: string, sha: string) => Promise<Array<{ number: number }> | null>;
+    republishOpen?: (p: { installationId: number; repoFullName: string; prNumber: number }) => Promise<unknown>;
   } = {},
 ): Promise<ClosedHeadOutcome> {
   const exec = deps.exec ?? dbExec;
@@ -502,5 +505,10 @@ export async function settleClosedPrHead(
   const sharing = await (deps.openPullsAt ?? openPullsAtLive)(p.installationId, repoFullName, sha);
   if (!sharing || sharing.some((o) => o.number !== p.prNumber)) return 'skipped_shared_head';
   await (deps.publish ?? publishLive)(p.installationId, { repoFullName, sha, context: LANDING_STATUS_CONTEXT, state: want.state, description: want.description });
+  const after = await (deps.getPull ?? getPullLive)(p.installationId, repoFullName, p.prNumber).catch(() => null);
+  if (after && after.state !== 'closed') {
+    await (deps.republishOpen ?? ((q) => publishOpenPrHead(q, { exec })))({ installationId: p.installationId, repoFullName, prNumber: p.prNumber });
+    return 'reopened';
+  }
   return 'settled';
 }

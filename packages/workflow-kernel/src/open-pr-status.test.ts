@@ -92,7 +92,8 @@ describe('a closed PR\'s head: a pending review status does not outlive the PR',
 
   test.each([true, false])('pending at the close (merged=%p) becomes "Review closed", no verdict', (merged) => {
     const s = closedHeadStatus(sha, merged, { state: 'pending' })!;
-    expect(s.state).toBe('success');
+    // Never success on an unmerged head: the same SHA can return on a new PR nothing answers for.
+    expect(s.state).toBe(merged ? 'success' : 'failure');
     expect(s.sha).toBe(sha);
     expect(s.description.startsWith('Review closed: ')).toBe(true);
     expect(s.description).toContain(merged ? 'merged' : 'closed without merging');

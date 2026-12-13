@@ -175,6 +175,11 @@ describe('review-status-on-close', () => {
     expect(mockSettleClosed).toHaveBeenCalledWith({ installationId: 123, repoFullName: 'owner/repo', prNumber: 42 });
   });
 
+  it('a GitHub failure is logged, never thrown into the close chain', async () => {
+    mockSettleClosed.mockImplementationOnce(async () => { throw new Error('403 statuses'); });
+    await expect(run({ repoFullName: 'owner/repo', prNumber: 42, merged: true, installationId: 123, workspaceId: null })).resolves.toBeUndefined();
+  });
+
   it('does nothing without an installation to write with', async () => {
     await run({ repoFullName: 'owner/repo', prNumber: 42, merged: true, installationId: null, workspaceId: null });
 

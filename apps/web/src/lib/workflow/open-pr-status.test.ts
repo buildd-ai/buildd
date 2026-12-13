@@ -436,17 +436,26 @@ describe('a closed PR: its head\'s pending Buildd / Review approval is settled a
   const sha = H(7);
   function closedHarness(o: {
     state?: string; merged?: boolean; shown?: { state: string; description: string } | null;
-    openAtHead?: Array<{ number: number }> | null; linked?: boolean;
+    openAtHead?: Array<{ number: number }> | null; linked?: boolean; gone?: boolean; reopenAfterWrite?: boolean;
   }) {
     const writes: Array<{ sha: string; context: string; state: string; description: string }> = [];
+    let republished = 0;
+    let reads = 0;
     const deps = {
       repos: async () => (o.linked === false ? [] : [{ workspaceId: 'ws1', installationId: 1, repoFullName: REPO, releaseConfig: null }] as LinkedRepo[]),
-      getPull: async () => ({ number: 9, state: o.state ?? 'closed', merged: o.merged ?? true, head: { sha } }),
+      getPull: async () => {
+        reads++;
+        if (o.gone) return null;
+        // `reopenAfterWrite`: the PR is reopened between the settle's first read and its re-read.
+        const state = o.reopenAfterWrite && reads > 1 ? 'open' : (o.state ?? 'closed');
+        return { number: 9, state, merged: o.merged ?? true, head: { sha } };
+      },
       statusOf: async (_i: number, _r: string, h: string, c: string) => (h === sha && c === CONTEXT ? (o.shown === undefined ? { state: 'pending', description: 'Review in progress: work on the PR is still running' } : o.shown) : null),
       publish: async (_i: number, p: { sha: string; context: string; state: string; description: string }) => { writes.push(p); },
       openPullsAt: async () => (o.openAtHead === undefined ? [] : o.openAtHead),
+      republishOpen: async () => { republished++; },
     };
-    return { deps, writes, run: () => settleClosedPrHead({ installationId: 1, repoFullName: REPO, prNumber: 9 }, deps) };
+    return { deps, writes, republished: () => republished, run: () => settleClosedPrHead({ installationId: 1, repoFullName: REPO, prNumber: 9 }, deps) };
   }
 
   test('a merged PR left pending reads "Review closed" with no verdict', async () => {
@@ -457,10 +466,29 @@ describe('a closed PR: its head\'s pending Buildd / Review approval is settled a
     expect(h.writes[0]!.description).toContain('merged before a review');
   });
 
-  test('a PR closed unmerged is settled too', async () => {
+  test('a PR closed unmerged is settled red, never success (its SHA can return on a new PR)', async () => {
     const h = closedHarness({ merged: false });
     expect(await h.run()).toBe('settled');
+    expect(h.writes[0]!.state).toBe('failure');
     expect(h.writes[0]!.description).toContain('closed without merging');
+  });
+
+  test('reopened while it wrote: the open-PR answer is published again', async () => {
+    const h = closedHarness({ merged: false, reopenAfterWrite: true });
+    expect(await h.run()).toBe('reopened');
+    expect(h.republished()).toBe(1);
+  });
+
+  test('a PR GitHub no longer returns is left alone', async () => {
+    const h = closedHarness({ gone: true });
+    expect(await h.run()).toBe('skipped_gone');
+    expect(h.writes).toEqual([]);
+  });
+
+  test('a head with no status, or one that cannot be read, gets none', async () => {
+    const h = closedHarness({ shown: null });
+    expect(await h.run()).toBe('unchanged');
+    expect(h.writes).toEqual([]);
   });
 
   test('a verdict already on the head stands: nothing is written', async () => {

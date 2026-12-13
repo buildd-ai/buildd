@@ -138,7 +138,10 @@ export interface SupersessionCandidate {
   subjectResolution: string | null;
   context: Record<string, unknown> | null;
   createdAt: Date | null;
-  /** The kernel delivery the task is an attempt of, if any (absent reads as none). */
+  /**
+   * The kernel delivery the task is an attempt of; null when none. Absent means not loaded, which
+   * `unboundOnly` reads as bound (fails closed), never as free to cancel.
+   */
   deliveryId?: string | null;
   /** The newest PR this task's own workers opened that is still open, if any. */
   ownLivePrNumber: number | null;
@@ -560,7 +563,7 @@ export async function reconcileSubjectEvent(
     const store = opts.store ?? (await defaultStore());
     let candidates = await store.loadCandidates(event);
     if (opts.taskIds) candidates = candidates.filter(c => opts.taskIds!.includes(c.id));
-    if (opts.unboundOnly) candidates = candidates.filter(c => !c.deliveryId);
+    if (opts.unboundOnly) candidates = candidates.filter(c => c.deliveryId === null);
     if (candidates.length === 0) return empty;
 
     const facts = needsFacts(event, opts.rules) ? await store.loadEventFacts(event) : {};

@@ -157,7 +157,10 @@ export const reviewSubscribers: readonly AnySubscriber[] = [
   subscriber('reviews', 'pr.close_delivered', 'review-status-on-close', async e => {
     if (e.installationId == null) return;
     const { settleClosedPrHead } = await import('@/modules');
-    const outcome = await settleClosedPrHead({ installationId: e.installationId, repoFullName: e.repoFullName, prNumber: e.prNumber });
+    // Best-effort, like the activity comment: a GitHub error (or a repo without statuses:write)
+    // leaves the old status, which is no worse than before, and is logged, not paged per close.
+    const outcome = await settleClosedPrHead({ installationId: e.installationId, repoFullName: e.repoFullName, prNumber: e.prNumber })
+      .catch((err) => { console.warn(`[webhook] settling the review status on closed PR #${e.prNumber} failed:`, err); return null; });
     if (outcome === 'settled') console.log(`[webhook] review status settled on closed PR #${e.prNumber} (${e.merged ? 'merged' : 'closed'})`);
   }),
   // An on-demand review can wait on the PR itself (`callbackOn: 'merge'`), and

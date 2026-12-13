@@ -369,9 +369,16 @@ describe('reconcileSubjectEvent', () => {
   });
 
   it('a reviewer held behind a future start (a credential hold) is still pending, so a merge cancels it', async () => {
-    const m = memoryStore([reviewer({ status: 'pending' })]);
+    const m = memoryStore([reviewer({ status: 'pending', deliveryId: null })]);
     const result = await reconcileSubjectEvent(merged, { store: m.store, unboundOnly: true });
     expect(result.cancelled.map(c => c.taskId)).toEqual(['review-1']);
+  });
+
+  it('unboundOnly fails closed: a candidate whose deliveryId was not loaded is never cancelled', async () => {
+    const m = memoryStore([reviewer()]);
+    const result = await reconcileSubjectEvent(merged, { store: m.store, unboundOnly: true });
+    expect(result.cancelled).toEqual([]);
+    expect(m.status.get('review-1')).toBe('pending');
   });
 
   it('loads event facts only when a subject rule could use them', async () => {
