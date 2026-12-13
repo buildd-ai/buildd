@@ -442,3 +442,25 @@ describe('subscription billing: service health is kept per billing', () => {
     expect(after.policy).toMatchObject({ source: 'bundled', version: 'bundled-subscription' });
   });
 });
+
+describe('subscription billing: overlapping calls', () => {
+  it('a seat failure that overlaps a healthy api call does not cool the api side down', async () => {
+    mockFindMany.mockResolvedValue([]);
+    let calls = 0;
+    const fetchImpl = (async (_url: string, init?: RequestInit) => {
+      calls++;
+      const req = JSON.parse(String(init?.body));
+      await new Promise((r) => setTimeout(r, req.billing === 'subscription' ? 1 : 5));
+      if (req.billing === 'subscription') return new Response('nope', { status: 503 });
+      return Response.json(decision(req, 'svc-api'));
+    }) as unknown as typeof fetch;
+    policy.setRemotePolicyClient(policy.buildRemotePolicyClient({ endpoint: 'https://policy.example', token: 't'.repeat(32) }, fetchImpl));
+    await Promise.all([
+      resolveTierEntry('budget', TEAM, WS, 'agent'),
+      resolveTierEntry('budget', TEAM, WS, 'agent', null, { billing: 'subscription' }),
+    ]);
+    const again = await resolveTierEntry('standard', TEAM, WS, 'agent');
+    expect(again.model).toBe('svc-api');
+    expect(calls).toBe(3);
+  });
+});

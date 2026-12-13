@@ -214,7 +214,9 @@ standalone model policy (`docs/specs/model-policy.md`) over the team's registry
   Claude, otherwise, the wall fallback or a personal key is `api` and the
   model route decides (`routeUsesOauthSeat`); for Codex, the machine's
   `codex login` (`CODEX_HOME`) wins over any delivered key
-  (`decideCodexLogin`) unless a team OpenAI-compatible endpoint is applied.
+  (`decideCodexLogin`) unless the team's agent endpoint wins the Codex
+  ranking and is applied, or the runner points Codex at its own
+  `OPENAI_BASE_URL`.
   Every other claim, and any lookup error, is `api`, which resolves exactly as
   before billing existed (the request carries no `billing`).
 - A `subscription` claim keeps the registry's precedence (a team row is still

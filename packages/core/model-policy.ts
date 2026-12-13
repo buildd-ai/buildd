@@ -223,10 +223,10 @@ export const REMOTE_POLICY_COOLDOWN_MS = 30_000;
 let client: PolicyClient | null | undefined;
 // Per billing: a seat request a service cannot answer (one that predates
 // billing answers api routes, which the kit refuses) must not take healthy
-// api and chat calls off the service too.
+// api and chat calls off the service too. A resolve failed when the kit
+// answered from its own cache or fallback (`cached` / `fallback`): read from
+// the call's own decision, so overlapping calls cannot blame each other.
 const downUntil: Record<PolicyBilling, number> = { api: 0, subscription: 0 };
-// Bumped by every client error event; a resolve that saw it move failed.
-let errorEvents = 0;
 // Last good service answer per request, served while the service is down.
 // Every live resolve gets its own planId from the service (one plan per
 // claim or call), so a reused answer never carries one: outcomes from many
@@ -250,7 +250,6 @@ export function buildRemotePolicyClient(cfg: RemotePolicyConfig, fetchImpl?: typ
   return createPolicyClient({
     policy: remotePolicy({ ...cfg, ...(fetchImpl ? { fetch: fetchImpl } : {}) }),
     onError: (e) => {
-      if (e.op === 'resolve') errorEvents++;
       console.warn(`[model-policy] ${e.op} ${e.code}: ${e.message}`);
     },
   });
@@ -296,9 +295,8 @@ export async function resolveRemoteTier(
   };
   if (Date.now() < downUntil[billing]) return stale();
   try {
-    const before = errorEvents;
     const d = await c.resolve(req);
-    if (errorEvents !== before) downUntil[billing] = Date.now() + REMOTE_POLICY_COOLDOWN_MS;
+    if (d.source === 'cached' || d.source === 'fallback') downUntil[billing] = Date.now() + REMOTE_POLICY_COOLDOWN_MS;
     // A live service with no seat chain of its own for this caller: an
     // override it used to have is gone, so its old chain must not linger.
     if (billing === 'subscription' && d.source === 'bundled') {

@@ -30,7 +30,7 @@ import { jsonResponse } from '@/lib/api-response';
 import { notifyTeam } from '@/lib/notify';
 import { resolveCodexApiKey } from '@/lib/codex-api-key';
 import { hasOpenAiApiKey } from '@/lib/openai-credential';
-import { hasOpenAiCompatibleAgentEndpoint } from '@buildd/core/agent-endpoint';
+import { hasOpenAiCompatibleAgentEndpoint, resolveAgentModelRoute } from '@buildd/core/agent-endpoint';
 import { resolveEffectiveModel } from '@buildd/core/model-router';
 import { PENDING_MODEL_CHANGE_KEY } from '@/lib/live-model-change';
 import { settleInPlaceResumeAtClaim } from '@/lib/in-place-resume-policy';
@@ -2371,8 +2371,11 @@ export async function POST(req: NextRequest) {
         runnerHasCodexBackend,
         capabilities,
         nativeOnly,
+        // The runner's own OPENAI_BASE_URL points Codex somewhere of its choosing: not known to be the seat.
+        machineBaseUrl: body.codexBaseUrlOverride === true,
+        // Same test as ./agent-endpoint-injection: attached only when it wins the ranking.
         teamEndpoint: runnerSupportsEndpointForCapabilityCheck && !!taskTeamId
-          && await hasOpenAiCompatibleAgentEndpoint({ teamId: taskTeamId, workspaceId: task.workspaceId }),
+          && (await resolveAgentModelRoute({ teamId: taskTeamId, workspaceId: task.workspaceId, accountId: account.id, backend: 'codex' }))?.winner === 'endpoint',
       }),
     });
     const tierOpts = { billing, backend: taskBackend };

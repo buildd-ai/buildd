@@ -207,13 +207,15 @@ second tier resolver in buildd.
   an `authType: 'oauth'` runner's run spends its own login, following the
   runner's own credential precedence (Claude: the model route is the seat, or
   the Coding policy pins the machine; Codex: its machine `codex login`, which
-  beats a delivered key, with no team endpoint applied; never under
+  beats a delivered key, with no team endpoint applied and no machine
+  `OPENAI_BASE_URL`; never under
   `personal_only`), `api` otherwise. An api claim's request is unchanged (no `billing` field). A
   subscription claim keeps registry rows first, then the service's seat chain,
   then `DEFAULT_SUBSCRIPTION_POLICY`; never the platform default, the catalog
   or the api mapping. The service's last good answer and its 30s cooldown are
-  kept per billing, so a seat request an old service cannot answer never takes
-  api or chat calls off it. A live `bundled` seat answer drops any cached
+  kept per billing (a call failed when the kit answered `cached` or
+  `fallback`), so a seat request an old service cannot answer never takes api
+  or chat calls off it. A live `bundled` seat answer drops any cached
   chain for that request (a removed override does not linger).
 - buildd applies the chain's order through its own backend failover, not by
   walking `fallbacks` in a run: the claim picks the backend first (a walled

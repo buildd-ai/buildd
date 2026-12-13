@@ -26,7 +26,8 @@
  * - Codex: the runner uses its machine `codex login` before any delivered key
  *   (`decideCodexLogin`, apps/runner/src/host-seat.ts), so a runner reporting
  *   `CODEX_HOME` runs on it, unless the team's OpenAI-compatible endpoint is
- *   applied instead. The wall fallback is a Claude fallback and never touches
+ *   applied instead (it wins the ranking), or the runner points Codex at its
+ *   own OPENAI_BASE_URL. The wall fallback is a Claude fallback and never touches
  *   a Codex run.
  *
  * Any doubt answers `api`: the pre-existing mapping.
@@ -90,8 +91,11 @@ export function codexRunsOnOwnLogin(input: {
   capabilities: readonly string[];
   teamEndpoint: boolean;
   nativeOnly: boolean;
+  /** The runner points Codex at its own OPENAI_BASE_URL. */
+  machineBaseUrl?: boolean;
 }): boolean {
   if (!input.runnerHasCodexBackend) return false;
   if (!input.capabilities.includes('CODEX_HOME')) return false;
+  if (input.machineBaseUrl) return false;
   return input.nativeOnly || !input.teamEndpoint;
 }

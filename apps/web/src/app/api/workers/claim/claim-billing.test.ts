@@ -99,6 +99,10 @@ describe('codexRunsOnOwnLogin', () => {
     expect(codexRunsOnOwnLogin({ ...base, teamEndpoint: true, nativeOnly: true })).toBe(true);
   });
 
+  it('the runner\'s own OPENAI_BASE_URL is not known to be the seat', () => {
+    expect(codexRunsOnOwnLogin({ ...base, machineBaseUrl: true })).toBe(false);
+  });
+
   it('no local Codex auth, or no Codex backend, is not a login', () => {
     expect(codexRunsOnOwnLogin({ ...base, capabilities: ['backend:codex', 'OPENAI_API_KEY'] })).toBe(false);
     expect(codexRunsOnOwnLogin({ ...base, runnerHasCodexBackend: false })).toBe(false);
