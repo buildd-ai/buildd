@@ -28,7 +28,7 @@ one before is walled or out of budget before it did any work.
 ```json
 "subscription": {
   "tiers": { "standard": [ { "provider": "anthropic", "model": "claude-sonnet-5-5" },
-                           { "provider": "openai-codex", "model": "gpt-6.1-terra", "effort": "medium" } ] },
+                           { "provider": "openai-codex", "model": "gpt-6.2-sol", "effort": "medium" } ] },
   "overrides": [ { "match": { "app": "some-app" }, "tier": "budget", "routes": [ ... ] } ]
 }
 ```

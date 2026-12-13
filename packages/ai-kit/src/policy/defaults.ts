@@ -31,27 +31,30 @@ export const DEFAULT_MODEL_POLICY: ModelPolicy & { tiers: Record<KitTier, Policy
  *
  * The ids are the seats' catalogs, not the API's: a ChatGPT login refuses
  * `gpt-5.5`, and its top model is `gpt-6.3-astra` (the id `astra-6.3` is not
- * accepted). premium-plus is Opus at high effort; a team whose seat serves
- * a newer model names it in its policy's `subscription` section.
+ * accepted). Claude follows the API tiers (premium-plus is Fable); Codex uses
+ * its top model for the two premium tiers and its current coding model,
+ * `gpt-6.2-sol`, below them (`gpt-6.1-terra` is its visual/computer-use
+ * model). Each id was run on its own seat on 2026-12-13. A team whose seat
+ * serves other models names them in its policy's `subscription` section.
  */
 export const DEFAULT_SUBSCRIPTION_POLICY: { version: string; tiers: Record<KitTier, PolicyRoute[]> } & SubscriptionPolicy = {
   version: 'bundled-subscription',
   tiers: {
     'premium-plus': [
-      { provider: 'anthropic', model: 'claude-opus-5-5', effort: 'high' },
+      { provider: 'anthropic', model: 'claude-fable-5-2', effort: 'high' },
       { provider: 'openai-codex', model: 'gpt-6.3-astra', effort: 'xhigh' },
     ],
     premium: [
       { provider: 'anthropic', model: 'claude-opus-5-5' },
-      { provider: 'openai-codex', model: 'gpt-6.1-terra', effort: 'high' },
+      { provider: 'openai-codex', model: 'gpt-6.3-astra', effort: 'high' },
     ],
     standard: [
       { provider: 'anthropic', model: 'claude-sonnet-5-5' },
-      { provider: 'openai-codex', model: 'gpt-6.1-terra', effort: 'medium' },
+      { provider: 'openai-codex', model: 'gpt-6.2-sol', effort: 'medium' },
     ],
     budget: [
       { provider: 'anthropic', model: 'claude-haiku-5-5' },
-      { provider: 'openai-codex', model: 'gpt-6.1-terra', effort: 'low' },
+      { provider: 'openai-codex', model: 'gpt-6.2-sol', effort: 'low' },
     ],
   },
 };
