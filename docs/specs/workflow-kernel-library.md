@@ -1130,6 +1130,18 @@ recorded as such, never as an approval.
   never covered. Not yet: a webhook trigger, so a new PR or a candidate whose
   checks just finished waits for the next floor tick; until then the
   context is absent or pending on it, never a stale success.
+- A closed PR's head (merged or not) is answered once more, at the close
+  (`closedHeadStatus`, the host's `settleClosedPrHead` on
+  `pr.close_delivered`): if it still reads `pending`, it becomes `success`
+  "Review closed: ... no verdict". Nothing else writes a closed head again
+  (`landingStatusOf` is null once the delivery is over; the floor lists open
+  PRs only), so a review unfinished at the close would read "Review in
+  progress" for good. A verdict already written stands, and nothing is written
+  while another open PR has the same head (a status belongs to the SHA) or when
+  that cannot be read. On a kernel-owned PR's close the supersession
+  reconciler still runs for tasks bound to no delivery (`unboundOnly`): the
+  kernel's `cancel_open_attempts` ends only its own attempts, so a reviewer
+  filed outside the delivery used to stay pending on a merged PR.
 - D4 refuses when no workspace resolves; D5 `force` no longer skips the review
   verdict. `apps/web/src/lib/workflow/merge-door-inventory.test.ts` fails on
   any merge call not in the inventory.

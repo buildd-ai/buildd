@@ -358,6 +358,22 @@ describe('reconcileSubjectEvent', () => {
     expect(m.status.get('fix-1')).toBe('pending');
   });
 
+  it('unboundOnly leaves a kernel delivery\'s attempts alone and still cancels a reviewer bound to none', async () => {
+    const m = memoryStore([
+      reviewer({ deliveryId: null }),
+      reviewFix({ deliveryId: 'delivery-1' }),
+    ]);
+    const result = await reconcileSubjectEvent(merged, { store: m.store, unboundOnly: true });
+    expect(result.cancelled).toEqual([{ taskId: 'review-1', rule: 'merge_supersedes_review' }]);
+    expect(m.status.get('fix-1')).toBe('pending');
+  });
+
+  it('a reviewer held behind a future start (a credential hold) is still pending, so a merge cancels it', async () => {
+    const m = memoryStore([reviewer({ status: 'pending' })]);
+    const result = await reconcileSubjectEvent(merged, { store: m.store, unboundOnly: true });
+    expect(result.cancelled.map(c => c.taskId)).toEqual(['review-1']);
+  });
+
   it('loads event facts only when a subject rule could use them', async () => {
     let loaded = 0;
     const m = memoryStore([anchored()], { facts: DEAD });

@@ -30,7 +30,7 @@ import { sql } from 'drizzle-orm';
 import { db } from '@buildd/core/db';
 import type { WorkspaceReleaseConfig } from '@buildd/core/db/schema';
 import { LANDING_STATUS_CONTEXT, type LandingStatus } from '@buildd/workflow-kernel/landing-gate';
-import { openHeadStatus, statusCoverage, type CandidateGateInput, type OpenHeadAnswer, type OpenHead, type StatusCoverage, type UnownedReview } from '@buildd/workflow-kernel/open-pr-status';
+import { closedHeadStatus, openHeadStatus, statusCoverage, type CandidateGateInput, type OpenHeadAnswer, type OpenHead, type StatusCoverage, type UnownedReview } from '@buildd/workflow-kernel/open-pr-status';
 import type { KernelView } from '@buildd/workflow-kernel/types';
 import { githubApi } from '@/lib/github';
 import { kernelDeliveryForPr } from './authority';
@@ -402,8 +402,8 @@ function prFacts(pr: OpenPull, sha: string, repoFullName: string): ReleasePrFact
 
 
 /** The PR as GitHub shows it now (null: gone). */
-async function getPullLive(installationId: number, repoFullName: string, prNumber: number): Promise<OpenPull & { state?: string } | null> {
-  const raw = (await githubApi(installationId, `/repos/${repoFullName}/pulls/${prNumber}`)) as (OpenPull & { state?: string }) | null;
+async function getPullLive(installationId: number, repoFullName: string, prNumber: number): Promise<OpenPull & { state?: string; merged?: boolean } | null> {
+  const raw = (await githubApi(installationId, `/repos/${repoFullName}/pulls/${prNumber}`)) as (OpenPull & { state?: string; merged?: boolean }) | null;
   return raw && typeof raw === 'object' && 'number' in raw ? raw : null;
 }
 
@@ -459,4 +459,48 @@ export async function publishOpenPrHead(
     // It wrote: derive again, so inputs that moved while it wrote are not left behind.
   }
   return outcome;
+}
+
+export type ClosedHeadOutcome = 'settled' | 'unchanged' | 'skipped_unlinked' | 'skipped_gone' | 'skipped_open' | 'skipped_shared_head';
+
+/** The open PRs whose head is `sha` (null: GitHub could not say). */
+async function openPullsAtLive(installationId: number, repoFullName: string, sha: string): Promise<Array<{ number: number }> | null> {
+  const raw = await githubApi(installationId, `/repos/${repoFullName}/commits/${sha}/pulls`).catch(() => null);
+  if (!Array.isArray(raw)) return null;
+  return (raw as Array<OpenPull & { state?: string }>).filter((p) => p.state === 'open' && p.head?.sha === sha);
+}
+
+/**
+ * A PR closed (merged or not): its head's `Buildd / Review approval`, if still `pending`, is settled
+ * now. Nothing else ever writes a closed head again: the kernel's answer is null once the delivery
+ * is over and the floor lists open PRs only, so a review that had not finished at the close left
+ * "Review in progress" on the PR for good.
+ *
+ * Reads the PR as GitHub shows it now, not the payload: a PR reopened since is skipped (its open-PR
+ * path answers it). Writes only over `pending` (`closedHeadStatus`), so a verdict stands, and never
+ * when another open PR has the same head (a status belongs to the SHA), or when that cannot be read.
+ */
+export async function settleClosedPrHead(
+  p: { installationId: number; repoFullName: string; prNumber: number },
+  deps: Pick<OpenPrStatusDeps, 'exec' | 'repos' | 'statusOf' | 'publish'> & {
+    getPull?: (installationId: number, repoFullName: string, prNumber: number) => Promise<(OpenPull & { state?: string; merged?: boolean }) | null>;
+    openPullsAt?: (installationId: number, repoFullName: string, sha: string) => Promise<Array<{ number: number }> | null>;
+  } = {},
+): Promise<ClosedHeadOutcome> {
+  const exec = deps.exec ?? dbExec;
+  const links = (await (deps.repos ?? (() => linkedRepos(exec)))()).filter((r) => r.repoFullName.toLowerCase() === p.repoFullName.toLowerCase());
+  if (!links.length) return 'skipped_unlinked';
+  const repoFullName = links[0]!.repoFullName;
+  const pr = await (deps.getPull ?? getPullLive)(p.installationId, repoFullName, p.prNumber);
+  const sha = pr?.head?.sha;
+  if (!pr || !sha) return 'skipped_gone';
+  if (pr.state !== 'closed') return 'skipped_open';
+  const statusOf = deps.statusOf ?? ((i, r, h, c) => githubReader(i).statusOf!(r, h, c));
+  const shown = await statusOf(p.installationId, repoFullName, sha, LANDING_STATUS_CONTEXT).catch(() => null);
+  const want = closedHeadStatus(sha, pr.merged === true, shown);
+  if (!want) return 'unchanged';
+  const sharing = await (deps.openPullsAt ?? openPullsAtLive)(p.installationId, repoFullName, sha);
+  if (!sharing || sharing.some((o) => o.number !== p.prNumber)) return 'skipped_shared_head';
+  await (deps.publish ?? publishLive)(p.installationId, { repoFullName, sha, context: LANDING_STATUS_CONTEXT, state: want.state, description: want.description });
+  return 'settled';
 }

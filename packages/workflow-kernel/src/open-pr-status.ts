@@ -12,11 +12,33 @@
  *    `success` only when every required candidate check passed on that SHA and
  *    the review gate for releases lets it through.
  *
+ * A PR that closes (merged or not) while its head still reads `pending` gets
+ * `closedHeadStatus`: nothing answers a closed head again (the kernel's
+ * `landingStatusOf` is null once the delivery is over, and the floor lists open
+ * PRs only), so without it the check would read "Review in progress" forever.
+ *
  * Pure, like the rest of the gate: the host reads GitHub and the review state,
  * and publishes.
  */
 import { LANDING_STATUS_CONTEXT, REVIEW_STATUS_TERMS as T, clip, landingStatusOf, shortHeadSha as short, type LandingStatus } from './landing-gate';
 import type { KernelView } from './types';
+
+/**
+ * The status a closed PR's head is left with when the last one written there is still `pending`
+ * (a review was queued or running, or work on the PR had not finished, when it merged or closed).
+ * Null when the head shows anything else: a verdict, an approval or a failure stands as written,
+ * and a head with no status gets none.
+ *
+ * `success`, worded as no verdict: the PR can no longer merge on this check, and a pending or red
+ * mark on a closed PR reads as a review that is still running or one that refused it. The host
+ * writes it only when no open PR has this same head, because a commit status belongs to the SHA,
+ * not the PR, and an open PR at this head would read it as its own (never success without a gate).
+ */
+export function closedHeadStatus(sha: string, merged: boolean, shown: { state: string } | null): LandingStatus | null {
+  if (!shown || shown.state !== 'pending') return null;
+  const how = merged ? 'merged' : 'closed without merging';
+  return { state: 'success', sha, description: clip(`${T.closed}: the PR was ${how} before a review of ${short(sha)} finished; no verdict`) };
+}
 
 /** Whether anyone asked buildd to review a PR no delivery owns. */
 export type UnownedReview = 'not_requested' | 'in_progress' | 'changes_requested';

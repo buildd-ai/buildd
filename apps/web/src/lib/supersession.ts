@@ -138,6 +138,8 @@ export interface SupersessionCandidate {
   subjectResolution: string | null;
   context: Record<string, unknown> | null;
   createdAt: Date | null;
+  /** The kernel delivery the task is an attempt of, if any (absent reads as none). */
+  deliveryId?: string | null;
   /** The newest PR this task's own workers opened that is still open, if any. */
   ownLivePrNumber: number | null;
 }
@@ -515,6 +517,11 @@ export interface ReconcileOptions {
   rules?: readonly SupersessionRuleId[];
   /** Restrict to these task ids (cancel one just-inserted row). */
   taskIds?: readonly string[];
+  /**
+   * Only tasks bound to no kernel delivery: on a kernel-owned PR the delivery's own attempts are
+   * the kernel's to end (`cancel_open_attempts`), everything else is still this reconciler's.
+   */
+  unboundOnly?: boolean;
   store?: SupersessionStore;
 }
 
@@ -553,6 +560,7 @@ export async function reconcileSubjectEvent(
     const store = opts.store ?? (await defaultStore());
     let candidates = await store.loadCandidates(event);
     if (opts.taskIds) candidates = candidates.filter(c => opts.taskIds!.includes(c.id));
+    if (opts.unboundOnly) candidates = candidates.filter(c => !c.deliveryId);
     if (candidates.length === 0) return empty;
 
     const facts = needsFacts(event, opts.rules) ? await store.loadEventFacts(event) : {};

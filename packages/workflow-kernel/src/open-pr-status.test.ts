@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { LANDING_STATUS_CONTEXT } from './landing-gate';
-import { releaseCandidateStatus, statusCoverage, unownedPrStatus, type CandidateCheckState } from './open-pr-status';
+import { closedHeadStatus, releaseCandidateStatus, statusCoverage, unownedPrStatus, type CandidateCheckState } from './open-pr-status';
 
 const H = 'abcdef1234567890abcdef1234567890abcdef12';
 const passing = (...names: string[]) => names.map((name) => ({ name, state: 'passing' as CandidateCheckState }));
@@ -84,5 +84,28 @@ describe('coverage: can it fail?', () => {
 
   test('nothing checked is not covered', () => {
     expect(statusCoverage([]).verdict).toBe('nothing_checked');
+  });
+});
+
+describe('a closed PR\'s head: a pending review status does not outlive the PR', () => {
+  const sha = 'abcdef1234567890abcdef1234567890abcdef12';
+
+  test.each([true, false])('pending at the close (merged=%p) becomes "Review closed", no verdict', (merged) => {
+    const s = closedHeadStatus(sha, merged, { state: 'pending' })!;
+    expect(s.state).toBe('success');
+    expect(s.sha).toBe(sha);
+    expect(s.description.startsWith('Review closed: ')).toBe(true);
+    expect(s.description).toContain(merged ? 'merged' : 'closed without merging');
+    expect(s.description).toContain('abcdef1');
+    expect(s.description).toContain('no verdict');
+    expect(s.description.length).toBeLessThanOrEqual(140);
+  });
+
+  test.each(['success', 'failure', 'error'])('a %s already written stands', (state) => {
+    expect(closedHeadStatus(sha, true, { state })).toBeNull();
+  });
+
+  test('a head with no status gets none', () => {
+    expect(closedHeadStatus(sha, true, null)).toBeNull();
   });
 });

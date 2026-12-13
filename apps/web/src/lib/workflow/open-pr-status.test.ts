@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { classifyReleasePr } from '@buildd/core/release-candidate';
 import type { KernelView } from '@buildd/workflow-kernel/types';
-import { publishOpenPrStatuses, type LinkedRepo, type OpenPrStatusDeps } from './open-pr-status';
+import { publishOpenPrStatuses, settleClosedPrHead, type LinkedRepo, type OpenPrStatusDeps } from './open-pr-status';
 
 const H = (n: number) => `${n}`.repeat(40).slice(0, 40);
 const REPO = 'acme/app';
@@ -429,5 +429,67 @@ describe('a foreign PR (buildd has no record of it) and mergePolicy.autoReviewUn
       const s = await publishOpenPrStatuses(h.deps);
       expect(s).toMatchObject({ published: 1, candidates: 1, skipped: 0 });
     }
+  });
+});
+
+describe('a closed PR: its head\'s pending Buildd / Review approval is settled at the close', () => {
+  const sha = H(7);
+  function closedHarness(o: {
+    state?: string; merged?: boolean; shown?: { state: string; description: string } | null;
+    openAtHead?: Array<{ number: number }> | null; linked?: boolean;
+  }) {
+    const writes: Array<{ sha: string; context: string; state: string; description: string }> = [];
+    const deps = {
+      repos: async () => (o.linked === false ? [] : [{ workspaceId: 'ws1', installationId: 1, repoFullName: REPO, releaseConfig: null }] as LinkedRepo[]),
+      getPull: async () => ({ number: 9, state: o.state ?? 'closed', merged: o.merged ?? true, head: { sha } }),
+      statusOf: async (_i: number, _r: string, h: string, c: string) => (h === sha && c === CONTEXT ? (o.shown === undefined ? { state: 'pending', description: 'Review in progress: work on the PR is still running' } : o.shown) : null),
+      publish: async (_i: number, p: { sha: string; context: string; state: string; description: string }) => { writes.push(p); },
+      openPullsAt: async () => (o.openAtHead === undefined ? [] : o.openAtHead),
+    };
+    return { deps, writes, run: () => settleClosedPrHead({ installationId: 1, repoFullName: REPO, prNumber: 9 }, deps) };
+  }
+
+  test('a merged PR left pending reads "Review closed" with no verdict', async () => {
+    const h = closedHarness({ merged: true });
+    expect(await h.run()).toBe('settled');
+    expect(h.writes).toHaveLength(1);
+    expect(h.writes[0]).toMatchObject({ sha, context: CONTEXT, state: 'success' });
+    expect(h.writes[0]!.description).toContain('merged before a review');
+  });
+
+  test('a PR closed unmerged is settled too', async () => {
+    const h = closedHarness({ merged: false });
+    expect(await h.run()).toBe('settled');
+    expect(h.writes[0]!.description).toContain('closed without merging');
+  });
+
+  test('a verdict already on the head stands: nothing is written', async () => {
+    const h = closedHarness({ shown: { state: 'success', description: 'Ready to merge: 7777777 approved by review' } });
+    expect(await h.run()).toBe('unchanged');
+    expect(h.writes).toEqual([]);
+  });
+
+  test('another open PR at the same head keeps its pending status (a status belongs to the SHA)', async () => {
+    const h = closedHarness({ openAtHead: [{ number: 12 }] });
+    expect(await h.run()).toBe('skipped_shared_head');
+    expect(h.writes).toEqual([]);
+  });
+
+  test('when the open PRs at the head cannot be read, nothing is written', async () => {
+    const h = closedHarness({ openAtHead: null });
+    expect(await h.run()).toBe('skipped_shared_head');
+    expect(h.writes).toEqual([]);
+  });
+
+  test('a PR reopened since the close is the open-PR path\'s: skipped', async () => {
+    const h = closedHarness({ state: 'open' });
+    expect(await h.run()).toBe('skipped_open');
+    expect(h.writes).toEqual([]);
+  });
+
+  test('a repo no workspace links is left alone', async () => {
+    const h = closedHarness({ linked: false });
+    expect(await h.run()).toBe('skipped_unlinked');
+    expect(h.writes).toEqual([]);
   });
 });

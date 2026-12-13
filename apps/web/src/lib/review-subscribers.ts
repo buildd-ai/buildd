@@ -151,6 +151,15 @@ export const reviewSubscribers: readonly AnySubscriber[] = [
       workspaceId: e.workspaceId,
     });
   }),
+  // Nothing answers a closed head again, so a `Buildd / Review approval` still pending at the
+  // close (a review queued or running, work not finished) would read "Review in progress" for
+  // good. Settled to "Review closed ... no verdict"; a verdict already written stands.
+  subscriber('reviews', 'pr.close_delivered', 'review-status-on-close', async e => {
+    if (e.installationId == null) return;
+    const { settleClosedPrHead } = await import('@/modules');
+    const outcome = await settleClosedPrHead({ installationId: e.installationId, repoFullName: e.repoFullName, prNumber: e.prNumber });
+    if (outcome === 'settled') console.log(`[webhook] review status settled on closed PR #${e.prNumber} (${e.merged ? 'merged' : 'closed'})`);
+  }),
   // An on-demand review can wait on the PR itself (`callbackOn: 'merge'`), and
   // a PR closed mid-review never reaches a verdict: either way, tell the
   // requester now. Single-fire inside the helper.
@@ -217,22 +226,26 @@ export const reviewSubscribers: readonly AnySubscriber[] = [
   subscriber('reviews', 'pr.closed', 'supersession-reconcile-on-close', async e => {
     // A kernel-owned PR's close (T18) or merge (T17) carries its own
     // `cancel_open_attempts`, which ends each attempt in the ledger; a casCancel
-    // here would be a second authority with no AttemptEnded, and a reopen (T19)
-    // could find a row still `queued` (spec §14). A failed ownership read falls
-    // back to the reconciler, like the detect sibling above. Tasks merely
-    // anchored to the PR are left to the hourly subject_check sweep.
+    // of those here would be a second authority with no AttemptEnded, and a
+    // reopen (T19) could find a row still `queued` (spec §14). So on a
+    // kernel-owned PR the reconciler sees only tasks bound to no delivery: the
+    // kernel never cancels those (a reviewer filed by `request_pr_review`'s
+    // adoption path, say), and before they stayed pending on a merged PR. A
+    // failed ownership read falls back to the full reconciler, like the detect
+    // sibling above.
     const owned = await import('@/lib/workflow/authority')
       .then(m => m.kernelDeliveryForPr(e.workspaceId, e.repoFullName, e.prNumber))
       .catch(() => null);
-    if (owned) return;
-    await reconcileSubjectEvent({
-      kind: e.merged ? 'merged' : 'closed',
+    const event = {
+      kind: e.merged ? 'merged' as const : 'closed' as const,
       workspaceId: e.workspaceId,
       prNumber: e.prNumber,
       originalTaskId: e.taskId,
       door: `webhook pull_request.closed${e.merged ? ' (merged)' : ''}`,
       pr: e.installationId != null ? { installationId: e.installationId, repoFullName: e.repoFullName } : null,
-    });
+    };
+    if (owned) await reconcileSubjectEvent(event, { unboundOnly: true });
+    else await reconcileSubjectEvent(event);
   }),
   // Close buildd-authored loser PRs superseded by this one, when the workspace
   // has autoCloseBuilddSupersededPrs. Fire-and-forget, as it always was.
