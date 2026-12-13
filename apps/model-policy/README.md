@@ -90,6 +90,14 @@ Everything below is a credential, so it is the manual part, done once:
    bunx wrangler secret put MODEL_POLICY < policy.json       # a ModelPolicy document
    ```
    Then run the workflow (`gh workflow run deploy-model-policy.yml --ref main`).
+
+   Or, without a wrangler login, consumer tokens only: a repo admin puts them
+   in the repo secret `POLICY_CONSUMER_TOKENS` as a JSON object
+   `{"POLICY_TOKEN_<ID>": "<token>", ...}` (every consumer it should hold:
+   the secret is replaced whole, and the workflow never deletes a Worker
+   secret) and runs the workflow, which writes them with
+   `wrangler secret bulk` after the deploy. Its log shows only a count, not
+   names or values. `POLICY_TOKENS` and `MODEL_POLICY` stay manual.
 3. **buildd as a consumer.** On the web app's Vercel project (production),
    `BUILDD_MODEL_POLICY_URL=https://policy.buildd.dev` and
    `BUILDD_MODEL_POLICY_TOKEN=<the buildd token from step 2>`. Unset, buildd

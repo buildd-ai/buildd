@@ -19,7 +19,9 @@ name: Deploy Model Policy
 #
 # The Worker's runtime secrets (POLICY_TOKENS, MODEL_POLICY) are set once with
 # `wrangler secret put` (apps/model-policy/README.md, Deploy). A deploy keeps
-# them; this workflow never sets them and never sees a provider key.
+# them; this workflow never sets them and never sees a provider key. The one
+# exception is optional: consumer tokens (POLICY_TOKEN_<ID>) from the repo
+# secret POLICY_CONSUMER_TOKENS, written after the deploy (step below).
 
 on:
   push:
@@ -85,6 +87,43 @@ jobs:
       - name: Deploy
         working-directory: apps/model-policy
         run: bunx wrangler deploy
+
+      # Optional: consumer policy tokens (`POLICY_TOKEN_<ID>`, README
+      # "Configuration") from the repo secret POLICY_CONSUMER_TOKENS, a JSON
+      # object {"POLICY_TOKEN_<ID>": "<token>", ...}. A repo admin adds or
+      # rotates a consumer without a wrangler login. Unset: skipped, and the
+      # Worker keeps the secrets it has. Never deletes. Actions logs here are
+      # world-readable, so this prints neither values nor names (a consumer's
+      # name can be private), only a count; wrangler's own output is redacted.
+      - name: Set consumer policy tokens
+        working-directory: apps/model-policy
+        env:
+          CONSUMER_TOKENS: ${{ secrets.POLICY_CONSUMER_TOKENS }}
+        run: |
+          if [ -z "$CONSUMER_TOKENS" ]; then
+            echo "POLICY_CONSUMER_TOKENS unset: no consumer tokens set"
+            exit 0
+          fi
+          umask 077
+          f="$RUNNER_TEMP/consumer-tokens.json"
+          log="$RUNNER_TEMP/consumer-tokens.log"
+          trap 'rm -f "$f" "$log"' EXIT
+          if ! printf '%s' "$CONSUMER_TOKENS" | jq -e '
+              type == "object" and length > 0 and length <= 50 and
+              all(to_entries[];
+                (.key | test("^POLICY_TOKEN_[A-Z0-9]+(_[A-Z0-9]+)*$") and length <= 45) and
+                (.value | type == "string" and length >= 24 and (test("[\\s,]") | not)))' > /dev/null 2>&1; then
+            echo "::error::POLICY_CONSUMER_TOKENS must be a JSON object of POLICY_TOKEN_<ID> names (README, Configuration) to tokens of at least 24 characters with no comma or space."
+            exit 1
+          fi
+          printf '%s' "$CONSUMER_TOKENS" > "$f"
+          echo "Setting $(jq 'length' "$f") consumer token(s)"
+          if ! bunx wrangler secret bulk "$f" > "$log" 2>&1; then
+            sed -E 's/POLICY_TOKEN_[A-Z0-9_]+/POLICY_TOKEN_***/g' "$log" | tail -20
+            echo "::error::wrangler secret bulk failed"
+            exit 1
+          fi
+          echo "Consumer tokens set"
 
       # `ok:false` means the Worker is up but has no valid MODEL_POLICY: every
       # resolve answers 503 and clients (buildd included) serve their own
