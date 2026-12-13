@@ -2337,19 +2337,42 @@ export async function POST(req: NextRequest) {
     // The backend is final here, so the chain's order (Claude, then Codex) is
     // already applied by the failover above.
     const taskBackend: 'claude' | 'codex' = (task as any).backend === 'codex' ? 'codex' : 'claude';
+    // The Coding policy, read once: billing needs to know whether it pins the
+    // run to the machine login; the gate below acts on the same read.
+    let codingPolicyP: ReturnType<typeof loadCodingPolicyFor> | null = null;
+    const codingPolicyForTask = () => (codingPolicyP ??= loadCodingPolicyFor({ teamId: taskTeamId!, workspaceId: task.workspaceId, userId: lazyRequester(task) }));
     const billing = await claimBilling({
       authType: account.authType,
       cloudExecutor,
       runsOnCallersSeat,
       backend: taskBackend,
       wallFallback: wallFallbackPlans.has(task.id),
-      personalKey: async () => !!taskTeamId && (await personalCredentialFor()).kind === 'personal',
+      personalKey: async () => {
+        if (!taskTeamId) return { personal: false, runnerLocalAllowed: true };
+        const d = await personalCredentialFor();
+        return d.kind === 'personal'
+          ? { personal: true, runnerLocalAllowed: d.marker.runnerLocalAllowed !== false }
+          : { personal: false, runnerLocalAllowed: true };
+      },
+      nativeOnly: async () => {
+        if (!taskTeamId) return false;
+        const policy = await codingPolicyForTask();
+        if (!policy.restricted) return false;
+        const verdict = decideCodingPolicy({
+          policy,
+          backend: taskBackend,
+          claudeRoute: taskBackend === 'codex' ? null : await claudeRouteFor(taskTeamId, task.workspaceId),
+          cloud: cloudExecutor,
+        });
+        return verdict.kind === 'allow' && verdict.source === 'runner_native';
+      },
       claudeRoute: () => claudeRouteFor(taskTeamId, task.workspaceId),
-      codexOnOwnLogin: async () => codexRunsOnOwnLogin({
+      codexOnOwnLogin: async (nativeOnly) => codexRunsOnOwnLogin({
         runnerHasCodexBackend,
         capabilities,
-        serverCredential: !!process.env.ENCRYPTION_KEY && !!taskTeamId
-          && await workspaceHasCodex({ teamId: taskTeamId, accountId: account.id, workspaceId: task.workspaceId }),
+        nativeOnly,
+        teamEndpoint: runnerSupportsEndpointForCapabilityCheck && !!taskTeamId
+          && await hasOpenAiCompatibleAgentEndpoint({ teamId: taskTeamId, workspaceId: task.workspaceId }),
       }),
     });
     const tierOpts = { billing, backend: taskBackend };
@@ -2594,7 +2617,7 @@ export async function POST(req: NextRequest) {
     if (taskTeamId) {
       let codingPolicy;
       try {
-        codingPolicy = await loadCodingPolicyFor({ teamId: taskTeamId, workspaceId: task.workspaceId, userId: lazyRequester(task) });
+        codingPolicy = await codingPolicyForTask();
       } catch (err) {
         console.error(`[claim] task ${task.id}: coding policy unreadable, holding the task`, err);
         deferTask(task, 'provider_not_allowed', { code: 'policy_unavailable' });

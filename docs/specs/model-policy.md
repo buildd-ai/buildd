@@ -204,16 +204,25 @@ second tier resolver in buildd.
   then stores no policy decision (none ran).
 - A claim resolves with `billing` (`claimBilling`,
   `apps/web/src/app/api/workers/claim/claim-billing.ts`): `subscription` when
-  an `authType: 'oauth'` runner's run spends its own login (Claude: the model
-  route is the seat; Codex: its own `codex login`, no delivered key), `api`
-  otherwise. An api claim's request is unchanged (no `billing` field). A
+  an `authType: 'oauth'` runner's run spends its own login, following the
+  runner's own credential precedence (Claude: the model route is the seat, or
+  the Coding policy pins the machine; Codex: its machine `codex login`, which
+  beats a delivered key, with no team endpoint applied; never under
+  `personal_only`), `api` otherwise. An api claim's request is unchanged (no `billing` field). A
   subscription claim keeps registry rows first, then the service's seat chain,
   then `DEFAULT_SUBSCRIPTION_POLICY`; never the platform default, the catalog
-  or the api mapping. The service's last good answer is kept per billing.
+  or the api mapping. The service's last good answer and its 30s cooldown are
+  kept per billing, so a seat request an old service cannot answer never takes
+  api or chat calls off it. A live `bundled` seat answer drops any cached
+  chain for that request (a removed override does not linger).
 - buildd applies the chain's order through its own backend failover, not by
   walking `fallbacks` in a run: the claim picks the backend first (a walled
   Claude seat flips to Codex, `docs/specs/provider-failover.md`), then serves
-  the chain's first route for that backend (`subscriptionTierEntry`). A run
+  the chain's first route for that backend (`subscriptionTierEntry`). That
+  matches the chain's order for the bundled chain and any chain ordered
+  Claude-then-Codex; buildd does not follow a chain that puts Codex first (a
+  normal claim still starts on Claude), and does not retry a second route of
+  the same provider. A run
   walled before its first tool call is the "usage wall is a wait" path: the
   task is requeued without spending an attempt, and the next claim sees the
   pause and fails over to the chain's next provider (when the task is not
@@ -252,6 +261,9 @@ second tier resolver in buildd.
 - Codex's own login is read from the runner's claim capabilities
   (`CODEX_HOME` without `OPENAI_API_KEY`). A machine `auth.json` that holds an
   API key reads as a login; the runner reports the exact kind only in its
-  heartbeat (`codexAuthSource`), which the claim does not read. A runner whose
+  heartbeat (`codexAuthSource`), which the claim does not read. A Claude
+  route lookup that fails reads as the seat (the existing budget predicate),
+  so billing can be `subscription` for a run that then gets a team key; the
+  seat chain's Claude ids are API ids, so the run still starts. A runner whose
   Codex is walled mid-run is not moved within the run: buildd's failover is
   per claim.

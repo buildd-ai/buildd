@@ -406,3 +406,39 @@ describe('subscription billing: a seat claim resolves against the seat chain', (
     expect(seat.policy).toMatchObject({ source: 'cached', planId: null, billing: 'subscription' });
   });
 });
+
+describe('subscription billing: service health is kept per billing', () => {
+  it('a seat request the service cannot answer does not cool down api calls', async () => {
+    mockFindMany.mockResolvedValue([]);
+    let calls = 0;
+    // A service that predates billing: answers an api decision to every request.
+    const old = (async (_url: string, init?: RequestInit) => {
+      calls++;
+      const req = JSON.parse(String(init?.body));
+      return Response.json({ ...decision({ ...req, billing: undefined }, 'svc-api'), billing: undefined });
+    }) as unknown as typeof fetch;
+    policy.setRemotePolicyClient(policy.buildRemotePolicyClient({ endpoint: 'https://policy.example', token: 't'.repeat(32) }, old));
+    const seat = await resolveTierEntry('standard', TEAM, WS, 'agent', null, { billing: 'subscription' });
+    expect(seat.policy).toMatchObject({ billing: 'subscription', version: 'bundled-subscription' });
+    const api = await resolveTierEntry('budget', TEAM, WS, 'agent');
+    expect(api.model).toBe('svc-api');
+    expect(calls).toBe(2);
+    // The seat side is cooling down: no third call.
+    await resolveTierEntry('premium', TEAM, WS, 'agent', null, { billing: 'subscription' });
+    expect(calls).toBe(2);
+  });
+
+  it('a live bundled seat answer drops a removed override instead of serving it as cached', async () => {
+    mockFindMany.mockResolvedValue([]);
+    let override = true;
+    const svc = fakeService((req) => decision(req, override ? 'override-seat' : 'unused', {
+      billing: 'subscription', source: override ? 'override' : 'bundled', fallbacks: [],
+    }));
+    policy.setRemotePolicyClient(svc.client);
+    expect((await resolveTierEntry('standard', TEAM, WS, 'agent', null, { billing: 'subscription' })).model).toBe('override-seat');
+    override = false;
+    const after = await resolveTierEntry('standard', TEAM, WS, 'agent', null, { billing: 'subscription' });
+    expect(after.model).toBe(resolveModelPolicy(null, { surface: 'coding', tier: 'standard', billing: 'subscription' }).model);
+    expect(after.policy).toMatchObject({ source: 'bundled', version: 'bundled-subscription' });
+  });
+});

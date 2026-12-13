@@ -7,7 +7,8 @@ const seatRunner = (over: Partial<ClaimBillingInput> = {}): ClaimBillingInput =>
   runsOnCallersSeat: false,
   backend: 'claude',
   wallFallback: false,
-  personalKey: async () => false,
+  personalKey: async () => ({ personal: false, runnerLocalAllowed: true }),
+  nativeOnly: async () => false,
   claudeRoute: async () => 'oauth_seat',
   codexOnOwnLogin: async () => true,
   ...over,
@@ -35,9 +36,33 @@ describe('claimBilling', () => {
     expect(await claimBilling(seatRunner({ runsOnCallersSeat: true }))).toBe('api');
   });
 
-  it('a metered credential replacing the login is api: wall fallback or the requester\'s key', async () => {
+  it('Claude: the wall fallback or the requester\'s key replaces the login', async () => {
     expect(await claimBilling(seatRunner({ wallFallback: true }))).toBe('api');
-    expect(await claimBilling(seatRunner({ personalKey: async () => true }))).toBe('api');
+    expect(await claimBilling(seatRunner({ personalKey: async () => ({ personal: true, runnerLocalAllowed: true }) }))).toBe('api');
+  });
+
+  it('personal_only strips the machine login for either backend', async () => {
+    const personalOnly = async () => ({ personal: true, runnerLocalAllowed: false });
+    expect(await claimBilling(seatRunner({ personalKey: personalOnly }))).toBe('api');
+    expect(await claimBilling(seatRunner({ backend: 'codex', personalKey: personalOnly }))).toBe('api');
+  });
+
+  it('Codex: the machine login beats a personal_first key and the Claude wall fallback', async () => {
+    expect(await claimBilling(seatRunner({
+      backend: 'codex', wallFallback: true, personalKey: async () => ({ personal: true, runnerLocalAllowed: true }),
+    }))).toBe('subscription');
+  });
+
+  it('a Coding policy pinned to the machine login is the seat, over a team key route and the wall fallback', async () => {
+    expect(await claimBilling(seatRunner({
+      nativeOnly: async () => true, wallFallback: true, claudeRoute: async () => 'anthropic_api_key',
+    }))).toBe('subscription');
+  });
+
+  it('the native pin reaches the Codex login check', async () => {
+    let seen: boolean | null = null;
+    await claimBilling(seatRunner({ backend: 'codex', nativeOnly: async () => true, codexOnOwnLogin: async (n) => { seen = n; return true; } }));
+    expect(seen).toBe(true);
   });
 
   it('a Claude route that is not the seat is api', async () => {
@@ -46,7 +71,7 @@ describe('claimBilling', () => {
     }
   });
 
-  it('a Codex run on a delivered key is api, and the Claude route is not read for it', async () => {
+  it('a Codex run not on its own login is api, and the Claude route is not read for it', async () => {
     let read = false;
     expect(await claimBilling(seatRunner({
       backend: 'codex', codexOnOwnLogin: async () => false, claudeRoute: async () => { read = true; return 'oauth_seat'; },
@@ -57,20 +82,25 @@ describe('claimBilling', () => {
   it('a lookup error answers api, the pre-existing mapping', async () => {
     expect(await claimBilling(seatRunner({ claudeRoute: async () => { throw new Error('db down'); } }))).toBe('api');
     expect(await claimBilling(seatRunner({ personalKey: async () => { throw new Error('db down'); } }))).toBe('api');
+    expect(await claimBilling(seatRunner({ nativeOnly: async () => { throw new Error('db down'); } }))).toBe('api');
   });
 });
 
 describe('codexRunsOnOwnLogin', () => {
-  const base = { runnerHasCodexBackend: true, capabilities: ['backend:codex', 'CODEX_HOME'], serverCredential: false };
+  const base = { runnerHasCodexBackend: true, capabilities: ['backend:codex', 'CODEX_HOME'], teamEndpoint: false, nativeOnly: false };
 
-  it('a runner with its own Codex auth and nothing delivered runs on its login', () => {
+  it('a machine codex login wins, even with OPENAI_API_KEY in the env (auth.json is read first)', () => {
     expect(codexRunsOnOwnLogin(base)).toBe(true);
+    expect(codexRunsOnOwnLogin({ ...base, capabilities: [...base.capabilities, 'OPENAI_API_KEY'] })).toBe(true);
   });
 
-  it('an OPENAI_API_KEY in the runner env, a delivered key or no local auth is not a login', () => {
-    expect(codexRunsOnOwnLogin({ ...base, capabilities: [...base.capabilities, 'OPENAI_API_KEY'] })).toBe(false);
-    expect(codexRunsOnOwnLogin({ ...base, serverCredential: true })).toBe(false);
-    expect(codexRunsOnOwnLogin({ ...base, capabilities: ['backend:codex'] })).toBe(false);
+  it('a team endpoint replaces it unless the Coding policy pins the machine', () => {
+    expect(codexRunsOnOwnLogin({ ...base, teamEndpoint: true })).toBe(false);
+    expect(codexRunsOnOwnLogin({ ...base, teamEndpoint: true, nativeOnly: true })).toBe(true);
+  });
+
+  it('no local Codex auth, or no Codex backend, is not a login', () => {
+    expect(codexRunsOnOwnLogin({ ...base, capabilities: ['backend:codex', 'OPENAI_API_KEY'] })).toBe(false);
     expect(codexRunsOnOwnLogin({ ...base, runnerHasCodexBackend: false })).toBe(false);
   });
 });

@@ -9,28 +9,37 @@
  * pay-per-token one. Everything else is `api`, which is what every claim
  * resolved with before billing existed.
  *
- * The answer is `subscription` only when every fact agrees:
+ * It follows the credential the runner will actually use, not the ones that
+ * merely exist:
  *
- * - the account is a subscription runner (`authType: 'oauth'`). An api-key
- *   runner is `api` whatever else holds, so its claims are unchanged;
- * - it is a runner on its own machine: not a cloud executor (cloud egress
- *   never carries a seat) and not a person's interactive session (it runs on
- *   credentials buildd does not see);
- * - no metered credential will replace the login on this run: the team's
- *   subscription-wall fallback (a held key or endpoint), or the requester's
- *   own key under the team's credential policy;
- * - for Claude, the model route is the seat (`routeUsesOauthSeat`: no team
- *   endpoint, team Anthropic key or runner provider wins);
- * - for Codex, the runner signs in to Codex itself (it reports `CODEX_HOME`
- *   and no `OPENAI_API_KEY`) and buildd delivers no Codex API key or
- *   OpenAI-compatible endpoint for the workspace (a delivered key replaces
- *   the login).
+ * - only a subscription runner (`authType: 'oauth'`) on its own machine: an
+ *   api-key runner, a cloud executor (egress never carries a seat) and a
+ *   person's interactive session (credentials buildd does not see) are `api`;
+ * - the requester's own key under `personal_only` (`runnerLocalAllowed:
+ *   false`) strips the machine's login from the run: `api`;
+ * - a Coding policy that pins the run to the machine login
+ *   (`runner_native`) withholds every server credential: the login pays;
+ * - Claude: the subscription-wall fallback (a held key or endpoint) or a
+ *   personal key replaces the login; otherwise the model route decides
+ *   (`routeUsesOauthSeat`: no team endpoint, team Anthropic key or runner
+ *   provider wins);
+ * - Codex: the runner uses its machine `codex login` before any delivered key
+ *   (`decideCodexLogin`, apps/runner/src/host-seat.ts), so a runner reporting
+ *   `CODEX_HOME` runs on it, unless the team's OpenAI-compatible endpoint is
+ *   applied instead. The wall fallback is a Claude fallback and never touches
+ *   a Codex run.
  *
- * Any doubt answers `api`: the pre-existing mapping, never a seat id handed
- * to a metered route.
+ * Any doubt answers `api`: the pre-existing mapping.
  */
 import type { PolicyBilling } from '@buildd/ai-kit/policy';
 import { routeUsesOauthSeat, type ClaudeModelRoute } from './claude-model-route';
+
+export interface PersonalKeyFact {
+  /** The requester's own key is this run's model credential. */
+  personal: boolean;
+  /** False under personal_only: nothing of the machine's may displace that key. */
+  runnerLocalAllowed: boolean;
+}
 
 export interface ClaimBillingInput {
   /** The claiming account's `authType`. */
@@ -40,23 +49,29 @@ export interface ClaimBillingInput {
   runsOnCallersSeat: boolean;
   /** The claim's final backend (after failover and provider toggles). */
   backend: 'claude' | 'codex';
-  /** The team's subscription-wall fallback carries this run (a metered credential). */
+  /** The team's subscription-wall fallback carries this run (Claude only). */
   wallFallback: boolean;
-  /** The requester's own key is delivered as this run's model credential. Read lazily. */
-  personalKey: () => Promise<boolean>;
+  /** The credential-policy decision for this task. Read lazily. */
+  personalKey: () => Promise<PersonalKeyFact>;
+  /** The Coding policy pins this run to the machine login (`runner_native`). Read lazily. */
+  nativeOnly: () => Promise<boolean>;
   /** Claude only: the run's model route (./claude-model-route). Read lazily. */
   claudeRoute: () => Promise<ClaudeModelRoute>;
-  /** Codex only: the run uses the runner's own Codex login. Read lazily. */
-  codexOnOwnLogin: () => Promise<boolean>;
+  /** Codex only: the run uses the runner's own Codex login, given the native pin. Read lazily. */
+  codexOnOwnLogin: (nativeOnly: boolean) => Promise<boolean>;
 }
 
 export async function claimBilling(input: ClaimBillingInput): Promise<PolicyBilling> {
   if (input.authType !== 'oauth') return 'api';
   if (input.cloudExecutor || input.runsOnCallersSeat) return 'api';
-  if (input.wallFallback) return 'api';
   try {
-    if (await input.personalKey()) return 'api';
-    if (input.backend === 'codex') return (await input.codexOnOwnLogin()) ? 'subscription' : 'api';
+    const personal = await input.personalKey();
+    if (personal.personal && !personal.runnerLocalAllowed) return 'api';
+    const native = await input.nativeOnly();
+    if (input.backend === 'codex') return (await input.codexOnOwnLogin(native)) ? 'subscription' : 'api';
+    // A native pin skips the wall fallback and every server credential.
+    if (native) return 'subscription';
+    if (input.wallFallback || personal.personal) return 'api';
     return routeUsesOauthSeat(await input.claudeRoute()) ? 'subscription' : 'api';
   } catch (err) {
     console.warn('[claim] billing lookup failed; resolving the tier as api:', err);
@@ -65,18 +80,18 @@ export async function claimBilling(input: ClaimBillingInput): Promise<PolicyBill
 }
 
 /**
- * Does a Codex run use the runner's own login? The runner's capabilities say
- * what it has (`CODEX_HOME`: a local auth.json, `OPENAI_API_KEY`: a key in its
- * env, which Codex prefers); `serverCredential` says whether the claim will
- * deliver a Codex API key or endpoint, which replaces the login on the run.
+ * Does a Codex run use the runner's own login? The machine's `codex login`
+ * (reported as the `CODEX_HOME` capability) wins over a delivered key; a team
+ * OpenAI-compatible endpoint the runner applies replaces it, unless the
+ * Coding policy pinned the run to the machine (no endpoint is attached then).
  */
 export function codexRunsOnOwnLogin(input: {
   runnerHasCodexBackend: boolean;
   capabilities: readonly string[];
-  serverCredential: boolean;
+  teamEndpoint: boolean;
+  nativeOnly: boolean;
 }): boolean {
   if (!input.runnerHasCodexBackend) return false;
-  if (input.capabilities.includes('OPENAI_API_KEY')) return false;
   if (!input.capabilities.includes('CODEX_HOME')) return false;
-  return !input.serverCredential;
+  return input.nativeOnly || !input.teamEndpoint;
 }

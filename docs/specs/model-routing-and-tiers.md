@@ -207,13 +207,16 @@ standalone model policy (`docs/specs/model-policy.md`) over the team's registry
   (`resolveTierEntry(..., { billing, backend })`, decided by `claimBilling`,
   `apps/web/src/app/api/workers/claim/claim-billing.ts`). `subscription` only
   when the claiming account is `authType: 'oauth'`, the claim is a runner on
-  its own machine (no cloud executor, no interactive session), no metered
-  credential replaces the login on this run (the subscription-wall fallback,
-  the requester's own key), and the backend runs on the login: for Claude the
-  model route is the seat (`routeUsesOauthSeat`), for Codex the runner reports
-  `CODEX_HOME` and no `OPENAI_API_KEY` and buildd delivers no Codex key or
-  endpoint. Every other claim, and any lookup error, is `api`, which resolves
-  exactly as before billing existed (the request carries no `billing`).
+  its own machine (no cloud executor, no interactive session), and the
+  credential the runner will actually use is its login: the requester's key
+  under `personal_only` strips the login (`api`); a Coding policy pinned to
+  the machine (`runner_native`) withholds every server credential (seat); for
+  Claude, otherwise, the wall fallback or a personal key is `api` and the
+  model route decides (`routeUsesOauthSeat`); for Codex, the machine's
+  `codex login` (`CODEX_HOME`) wins over any delivered key
+  (`decideCodexLogin`) unless a team OpenAI-compatible endpoint is applied.
+  Every other claim, and any lookup error, is `api`, which resolves exactly as
+  before billing existed (the request carries no `billing`).
 - A `subscription` claim keeps the registry's precedence (a team row is still
   the pin), then asks the seat mapping: the policy service with
   `billing: 'subscription'`, else the bundled seat chain
