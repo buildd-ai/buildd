@@ -2,8 +2,8 @@ import { describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createPolicyClient, findCredentialLike, remotePolicy, type ModelPolicy } from '@buildd/ai-kit/policy';
-import { ENV_KEYS, handle, type Deps, type Env } from './handler';
-import { parseTokenRing } from './auth';
+import { ENV_KEY_PATTERNS, ENV_KEYS, handle, type Deps, type Env } from './handler';
+import { consumerTokens, parseTokenRing, tokenRing } from './auth';
 
 const TOKEN = 'pol_test_token_0123456789abcdef';
 const policy: ModelPolicy = {
@@ -64,6 +64,22 @@ describe('POST /v1/resolve', () => {
   });
 });
 
+describe('subscription billing', () => {
+  it('answers a chain for a seat, from the bundled chain when the policy has none', async () => {
+    const { d, logs } = deps();
+    const res = await handle(post('/v1/resolve', { surface: 'coding', tier: 'premium-plus', app: 'local-agents', billing: 'subscription' }), env, d);
+    const body = await res.json();
+    expect(body).toMatchObject({ provider: 'anthropic', billing: 'subscription', source: 'bundled', planId: 'pl_1', policyVersion: '42' });
+    expect(body.fallbacks.map((r: { provider: string }) => r.provider)).toEqual(['openai-codex']);
+    expect(logs[0]).toMatchObject({ billing: 'subscription', fallbacks: 1 });
+  });
+
+  it('refuses an unknown billing', async () => {
+    const { d } = deps();
+    expect((await handle(post('/v1/resolve', { surface: 'coding', tier: 'standard', billing: 'seat' }), env, d)).status).toBe(400);
+  });
+});
+
 describe('POST /v1/outcomes', () => {
   it('accepts typed observations and logs them content-free', async () => {
     const { d, logs } = deps();
@@ -95,8 +111,61 @@ describe('credential boundary', () => {
     expect(parseTokenRing(`a:${TOKEN},b:${TOKEN}y`).map((t) => t.id)).toEqual(['a', 'b']);
   });
 
+  it('a per-consumer secret is a token of its own, beside the ring', async () => {
+    const own = 'pol_consumer_token_0123456789abcdef';
+    const e: Env = { ...env, POLICY_TOKEN_LOCAL_AGENTS: own };
+    const { d, logs } = deps();
+    expect((await handle(post('/v1/resolve', { surface: 'coding', tier: 'standard' }, own), e, d)).status).toBe(200);
+    expect(logs[0]).toMatchObject({ tokenId: 'local-agents' });
+    // The ring still works beside it.
+    expect((await handle(post('/v1/resolve', { surface: 'coding', tier: 'standard' }), e, d)).status).toBe(200);
+    // A consumer secret alone is enough to serve; without any token, 503.
+    expect((await handle(post('/v1/resolve', { surface: 'coding', tier: 'standard' }, own), { ...e, POLICY_TOKENS: undefined }, d)).status).toBe(200);
+    expect((await handle(post('/v1/resolve', { surface: 'coding', tier: 'standard' }, own), { MODEL_POLICY: env.MODEL_POLICY }, d)).status).toBe(503);
+  });
+
+  it('an id names one token: a consumer secret colliding with the ring is skipped and logged', async () => {
+    const other = 'pol_other_token_0123456789abcdef';
+    const e: Env = { ...env, POLICY_TOKEN_APP1: other };
+    const { d, logs } = deps();
+    expect((await handle(post('/v1/resolve', { surface: 'coding', tier: 'standard' }, other), e, d)).status).toBe(401);
+    expect(logs[0]).toEqual({ event: 'policy.config', ringVoid: false, skipped: ['POLICY_TOKEN_APP1'], tokens: 1 });
+    // Said once per isolate, not on every request.
+    await handle(post('/v1/resolve', { surface: 'coding', tier: 'standard' }, other), e, d);
+    expect(logs.filter((l) => l.event === 'policy.config')).toHaveLength(1);
+    // Ids compare as one consumer across case and _ / -.
+    const near = tokenRing({ POLICY_TOKENS: `LOCAL_AGENTS:${TOKEN}`, POLICY_TOKEN_LOCAL_AGENTS: other });
+    expect(near.tokens.map((t) => t.id)).toEqual(['LOCAL_AGENTS']);
+    // The same value under a second id is skipped too.
+    const dup = tokenRing({ POLICY_TOKENS: `a:${TOKEN}`, POLICY_TOKEN_B: TOKEN });
+    expect(dup.tokens.map((t) => t.id)).toEqual(['a']);
+    expect(dup.skipped).toEqual(['POLICY_TOKEN_B']);
+  });
+
+  it('a malformed ring beside a consumer secret is void, said in a log line', async () => {
+    const own = 'pol_consumer_token_0123456789abcdef';
+    const { d, logs } = deps();
+    const e: Env = { POLICY_TOKENS: `app1:${TOKEN},broken`, POLICY_TOKEN_C: own, MODEL_POLICY: env.MODEL_POLICY };
+    expect((await handle(post('/v1/resolve', { surface: 'coding', tier: 'standard' }), e, d)).status).toBe(401);
+    expect((await handle(post('/v1/resolve', { surface: 'coding', tier: 'standard' }, own), e, d)).status).toBe(200);
+    expect(logs[0]).toMatchObject({ event: 'policy.config', ringVoid: true });
+  });
+
+  it('a short or odd per-consumer value fails closed for that consumer only', () => {
+    const toks = consumerTokens({
+      POLICY_TOKEN_SHORT: 'short', POLICY_TOKEN_OK: TOKEN, POLICY_TOKEN_COMMA: `${TOKEN},x`, POLICY_TOKENS: `a:${TOKEN}`,
+      POLICY_TOKEN_lower: TOKEN, POLICY_TOKEN_A__B: TOKEN, POLICY_TOKEN_TRAIL_: TOKEN,
+      POLICY_TOKEN_PASTED: 'sk-ant-api03-0123456789abcdefghij', MODEL_POLICY: '{}',
+    });
+    expect(toks.tokens).toEqual([{ id: 'ok', token: TOKEN }]);
+    expect(toks.rejected).toEqual(['POLICY_TOKEN_A__B', 'POLICY_TOKEN_COMMA', 'POLICY_TOKEN_PASTED', 'POLICY_TOKEN_SHORT', 'POLICY_TOKEN_TRAIL_', 'POLICY_TOKEN_lower']);
+    // A ring may hold one id twice while it rotates.
+    expect(parseTokenRing(`a:${TOKEN},a:${TOKEN}y`).map((t) => t.id)).toEqual(['a', 'a']);
+  });
+
   it('the Worker is configured with a policy token ring and a policy, nothing else', () => {
     expect([...ENV_KEYS]).toEqual(['POLICY_TOKENS', 'MODEL_POLICY']);
+    expect(ENV_KEY_PATTERNS.map(String)).toEqual(['/^POLICY_TOKEN_((?=[A-Z0-9_]{1,32}$)[A-Z0-9]+(?:_[A-Z0-9]+)*)$/']);
     const wrangler = readFileSync(join(import.meta.dir, '..', 'wrangler.jsonc'), 'utf8');
     expect(wrangler).not.toMatch(/OPENROUTER|ANTHROPIC|OPENAI|BUILDD_|DATABASE_URL|API_KEY/);
   });

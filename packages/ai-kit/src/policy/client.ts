@@ -83,6 +83,13 @@ export function remotePolicy(opts: RemotePolicyOptions): RemotePolicySource {
   };
 }
 
+/** The request as sent: the default billing is omitted. */
+function wireRequest(req: PolicyRequest): PolicyRequest {
+  if (req.billing !== 'api') return req;
+  const { billing: _billing, ...rest } = req;
+  return rest;
+}
+
 function isRemote(p: unknown): p is RemotePolicySource {
   return typeof p === 'object' && p !== null && (p as { kind?: unknown }).kind === 'remote';
 }
@@ -98,7 +105,11 @@ export interface PolicyClientEvent {
 export interface PolicyClientOptions {
   /** A local policy, or `remotePolicy(...)`. */
   policy: ModelPolicy | RemotePolicySource;
-  /** Used for unset tiers and when the remote policy is unavailable. Must set every tier. Default `DEFAULT_MODEL_POLICY`. */
+  /**
+   * Used for unset tiers and when the remote policy is unavailable. Must set every tier. Default `DEFAULT_MODEL_POLICY`.
+   * Its `subscription` section answers subscription requests only while a remote policy is unavailable; otherwise an
+   * unset subscription tier is `DEFAULT_SUBSCRIPTION_POLICY`.
+   */
   fallback?: ModelPolicy;
   /** How long a remote decision may be reused while the service is down. Default 24h. */
   maxStaleSeconds?: number;
@@ -183,7 +194,8 @@ export function createPolicyClient(opts: PolicyClientOptions): PolicyClient {
     try {
       return await withDeadline(timeoutMs, async (signal) => {
         const res = await fetchImpl(`${remote.endpoint}/v1/resolve`, {
-          method: 'POST', headers, body: JSON.stringify(req), signal,
+          // `billing: 'api'` is the default: leave it off, so a service that predates billing answers as before.
+          method: 'POST', headers, body: JSON.stringify(wireRequest(req)), signal,
         });
         if (!res.ok) {
           emit({ op: 'resolve', code: `http_${res.status}`, message: `POST /v1/resolve answered ${res.status}` });
@@ -193,6 +205,11 @@ export function createPolicyClient(opts: PolicyClientOptions): PolicyClient {
         if (!parsed.ok) { emit({ op: 'resolve', code: 'bad_response', message: parsed.error }); return null; }
         if (parsed.value.surface !== req.surface) {
           emit({ op: 'resolve', code: 'bad_response', message: `asked for ${req.surface}, answered ${parsed.value.surface}` });
+          return null;
+        }
+        // A service that predates billing answers api routes: never use one for a seat.
+        if ((parsed.value.billing ?? 'api') !== (req.billing ?? 'api')) {
+          emit({ op: 'resolve', code: 'bad_response', message: `asked for ${req.billing ?? 'api'} billing, answered ${parsed.value.billing ?? 'api'}` });
           return null;
         }
         return parsed.value;
@@ -206,7 +223,7 @@ export function createPolicyClient(opts: PolicyClientOptions): PolicyClient {
   return {
     async resolve(input) {
       const req = checked(input);
-      const key = JSON.stringify([req.surface, req.tier, req.app ?? null, req.workspaceId ?? null]);
+      const key = JSON.stringify([req.surface, req.tier, req.app ?? null, req.workspaceId ?? null, req.billing ?? 'api']);
       const d = await fetchDecision(req);
       if (d) { lastGood.set(key, { decision: d, at: now() }); return d; }
       const stale = lastGood.get(key);
