@@ -96,8 +96,10 @@ Everything below is a credential, so it is the manual part, done once:
    `{"POLICY_TOKEN_<ID>": "<token>", ...}` (every consumer it should hold:
    the secret is replaced whole, and the workflow never deletes a Worker
    secret) and runs the workflow, which writes them with
-   `wrangler secret bulk` after the deploy. Its log shows only a count, not
-   names or values. `POLICY_TOKENS` and `MODEL_POLICY` stay manual.
+   `wrangler secret bulk` after the deploy. The step checks the object the
+   way the Worker does and prints only a count; wrangler's output, which
+   names secrets, is suppressed, so a failure has to be debugged locally.
+   `POLICY_TOKENS` and `MODEL_POLICY` stay manual.
 3. **buildd as a consumer.** On the web app's Vercel project (production),
    `BUILDD_MODEL_POLICY_URL=https://policy.buildd.dev` and
    `BUILDD_MODEL_POLICY_TOKEN=<the buildd token from step 2>`. Unset, buildd

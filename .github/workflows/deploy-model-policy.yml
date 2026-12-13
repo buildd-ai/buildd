@@ -94,7 +94,7 @@ jobs:
       # rotates a consumer without a wrangler login. Unset: skipped, and the
       # Worker keeps the secrets it has. Never deletes. Actions logs here are
       # world-readable, so this prints neither values nor names (a consumer's
-      # name can be private), only a count; wrangler's own output is redacted.
+      # name can be private), only a count; wrangler's output is never shown.
       - name: Set consumer policy tokens
         working-directory: apps/model-policy
         env:
@@ -106,21 +106,30 @@ jobs:
           fi
           umask 077
           f="$RUNNER_TEMP/consumer-tokens.json"
-          log="$RUNNER_TEMP/consumer-tokens.log"
-          trap 'rm -f "$f" "$log"' EXIT
-          if ! printf '%s' "$CONSUMER_TOKENS" | jq -e '
-              type == "object" and length > 0 and length <= 50 and
-              all(to_entries[];
-                (.key | test("^POLICY_TOKEN_[A-Z0-9]+(_[A-Z0-9]+)*$") and length <= 45) and
-                (.value | type == "string" and length >= 24 and (test("[\\s,]") | not)))' > /dev/null 2>&1; then
-            echo "::error::POLICY_CONSUMER_TOKENS must be a JSON object of POLICY_TOKEN_<ID> names (README, Configuration) to tokens of at least 24 characters with no comma or space."
+          trap 'rm -f "$f"' EXIT
+          # Exactly one JSON document (slurped), checked like the Worker's
+          # auth.ts: names per CONSUMER_TOKEN_KEY, values >= 24 characters, no
+          # separator, not a provider key (PROVIDER_KEY_PATTERN), no value
+          # twice. What wrangler reads is the checked object re-serialised,
+          # so it never parses anything the check did not see.
+          if ! printf '%s' "$CONSUMER_TOKENS" | jq -ces '
+              length == 1 and (.[0] |
+                type == "object" and length > 0 and length <= 50 and
+                ([.[]] | length == (unique | length)) and
+                all(to_entries[];
+                  (.key | test("^POLICY_TOKEN_[A-Z0-9]+(_[A-Z0-9]+)*$") and length <= 45) and
+                  (.value | type == "string" and length >= 24 and
+                    (test("[\\s,]") | not) and (test("^(sk-|sk_|AKIA[0-9A-Z]{12})") | not))))
+              ' > /dev/null 2>&1; then
+            echo "::error::POLICY_CONSUMER_TOKENS must be one JSON object of POLICY_TOKEN_<ID> names (README, Configuration) to distinct tokens of at least 24 characters, with no comma or space, that are not provider keys."
             exit 1
           fi
-          printf '%s' "$CONSUMER_TOKENS" > "$f"
+          printf '%s' "$CONSUMER_TOKENS" | jq -cs '.[0]' > "$f"
           echo "Setting $(jq 'length' "$f") consumer token(s)"
-          if ! bunx wrangler secret bulk "$f" > "$log" 2>&1; then
-            sed -E 's/POLICY_TOKEN_[A-Z0-9_]+/POLICY_TOKEN_***/g' "$log" | tail -20
-            echo "::error::wrangler secret bulk failed"
+          # wrangler's output names every secret and its errors may quote
+          # input: never shown, on success or failure.
+          if ! bunx wrangler secret bulk "$f" > /dev/null 2>&1; then
+            echo "::error::wrangler secret bulk failed (output suppressed: it can name consumers). Check the token's Workers Scripts: Edit permission, or run it locally."
             exit 1
           fi
           echo "Consumer tokens set"
