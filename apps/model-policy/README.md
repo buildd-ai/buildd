@@ -6,7 +6,7 @@ which provider, model and effort? The policy logic is
 `@buildd/ai-kit/policy`, the same code an app can run locally with no service.
 
 ```
-POST /v1/resolve    { surface, tier, app?, workspaceId? }  → { provider, model, effort, policyVersion, planId, surface, tier, source, experiment? }
+POST /v1/resolve    { surface, tier, app?, workspaceId?, billing? }  → { provider, model, effort, policyVersion, planId, surface, tier, source, billing, fallbacks?, experiment? }
 POST /v1/outcomes   { planId, surface, observations: [...typed] } → 202
 GET  /health        → { ok, policyVersion }
 ```
@@ -15,10 +15,44 @@ Resolve-only: the service never sees prompts or replies, never holds a provider
 key, and never needs a buildd login. The app calls the provider itself with its
 own credentials.
 
+### Billing: API keys and subscriptions
+
+`billing` (default `api`) says how the caller pays, which decides what it can
+call at all. `api` is pay-per-token with the app's own key, resolved exactly as
+before. `subscription` is a seat login on the caller's machine (Claude Code,
+Codex), reachable only through those CLIs, with the seat's own model catalog
+and walls. It resolves against the policy's `subscription` section and answers
+an ordered chain: the primary route, then `fallbacks`, tried in order when the
+one before is walled or out of budget before it did any work.
+
+```json
+"subscription": {
+  "tiers": { "standard": [ { "provider": "anthropic", "model": "claude-sonnet-5-5" },
+                           { "provider": "openai-codex", "model": "gpt-6.1-terra", "effort": "medium" } ] },
+  "overrides": [ { "match": { "app": "some-app" }, "tier": "budget", "routes": [ ... ] } ]
+}
+```
+
+Providers in a chain are `anthropic` (Claude Code) and `openai-codex` (Codex)
+only. A tier the section leaves unset answers `DEFAULT_SUBSCRIPTION_POLICY`
+(`source: bundled`); the `api` mapping never answers a subscription request,
+and experiments do not apply to one.
+
 ## Configuration
 
-- `POLICY_TOKENS` (secret): `id:token[,id:token]`, each token ≥ 24 characters.
-  Authorises `/v1/*` only. Empty or malformed: every `/v1` route answers 503.
+- Policy tokens (secrets), each ≥ 24 characters, authorising `/v1/*` only:
+  - `POLICY_TOKENS`: the ring `id:token[,id:token]` (malformed: the ring is void);
+  - `POLICY_TOKEN_<ID>`: one consumer's bare token, e.g. `POLICY_TOKEN_LOCAL_AGENTS`
+    (token id `local-agents`). Worker secrets are write-only, so this is how a
+    consumer is added or rotated without knowing anyone else's token. An id
+    names one token: a consumer secret whose id or value the ring already has
+    is skipped and logged once (`policy.config`, env names only), as is a
+    malformed ring or a consumer secret that cannot be one. Names are
+    `POLICY_TOKEN_` + uppercase words joined by single `_`, 32 characters at
+    most; a value is ≥24 characters, no comma or space, not a provider key.
+    Within the ring one id may hold two tokens while it rotates.
+
+  No token anywhere: every `/v1` route answers 503.
 - `MODEL_POLICY`: the policy document, JSON (`ModelPolicy`). Missing or invalid:
   `/v1/resolve` answers 503 and clients serve their own fallback.
 
@@ -52,6 +86,7 @@ Everything below is a credential, so it is the manual part, done once:
    cd apps/model-policy
    bunx wrangler auth activate <profile> apps/model-policy   # once per machine
    printf 'buildd:%s' "$(openssl rand -hex 24)" | bunx wrangler secret put POLICY_TOKENS
+   openssl rand -hex 24 | bunx wrangler secret put POLICY_TOKEN_SOME_APP   # another consumer, on its own
    bunx wrangler secret put MODEL_POLICY < policy.json       # a ModelPolicy document
    ```
    Then run the workflow (`gh workflow run deploy-model-policy.yml --ref main`).

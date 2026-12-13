@@ -48,7 +48,7 @@ Canonical source of truth is [../SPEC.md](../SPEC.md); these are per-capability 
   When Buildd's GitHub App cannot act on a workspace's existing repo, every PR door MUST refuse with a typed reason and fix, surface it once to whoever can fix it, and resume the waiting task once access is verified.
 - [Model Policy Cells and the Dial](./model-policy-cells.md) · @max — verified 2026-10-11
   Each tier x surface cell MUST serve its primary until the team's own graded coding outcomes show an alternate keeps up within the dial's tolerance, and MUST revert, recorded, when it slips.
-- [Standalone Model Policy](./model-policy.md) · @max — verified 2026-10-05
+- [Standalone Model Policy](./model-policy.md) · @max — verified 2026-12-13
   A caller MUST get provider, model and effort from surface (chat or coding) plus tier alone, locally or from the policy service, with a fallback answer always and no provider secret ever crossing the boundary.
 - [Webhook Dataflow](./webhook-dataflow.md) · @max — verified 2026-10-30
   The coordination layer MUST emit a Pusher event on every task, worker, mission, and schedule state change, and MUST dispatch task webhooks and notifications best-effort so no delivery failure aborts the DB write.

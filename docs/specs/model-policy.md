@@ -2,13 +2,13 @@
 title: Standalone Model Policy
 status: active
 owner: max
-last_verified: 2026-10-05
+last_verified: 2026-12-13
 summary: A caller MUST get provider, model and effort from surface (chat or coding) plus tier alone, locally or from the policy service, with a fallback answer always and no provider secret ever crossing the boundary.
 domain: integrations
 surfaces: [packages/ai-kit/src/policy/resolve.ts, packages/ai-kit/src/policy/client.ts, apps/model-policy/src/handler.ts, packages/core/model-policy.ts]
 related: [model-routing-and-tiers, usage-and-cost-accounting]
-keywords: [model policy, surface, tier, coding, chat, resolve-only, remotePolicy, createPolicyClient, policy token, shadow, split, adaptive, planId, outcomes]
-verified_by: [packages/ai-kit/src/policy/resolve.test.ts, packages/ai-kit/src/policy/protocol.test.ts, packages/ai-kit/src/policy/client.test.ts, packages/ai-kit/src/policy/contract.test.ts, apps/model-policy/src/handler.test.ts, apps/model-policy/src/imports.test.ts, packages/core/__tests__/model-policy.test.ts, packages/core/__tests__/model-policy-authority.test.ts]
+keywords: [model policy, surface, tier, billing, subscription, fallbacks, coding, chat, resolve-only, remotePolicy, createPolicyClient, policy token, shadow, split, adaptive, planId, outcomes]
+verified_by: [packages/ai-kit/src/policy/resolve.test.ts, packages/ai-kit/src/policy/subscription.test.ts, packages/ai-kit/src/policy/protocol.test.ts, packages/ai-kit/src/policy/client.test.ts, packages/ai-kit/src/policy/contract.test.ts, apps/model-policy/src/handler.test.ts, apps/model-policy/src/imports.test.ts, packages/core/__tests__/model-policy.test.ts, packages/core/__tests__/model-policy-authority.test.ts]
 supersedes: []
 # Structural conformance only; passing does not certify every prose invariant.
 assertions:
@@ -63,12 +63,12 @@ can use either with no buildd account.
 
 ## Resolve
 
-**Capability statement**: Given `{ surface, tier, app?, workspaceId? }`, the
+**Capability statement**: Given `{ surface, tier, app?, workspaceId?, billing? }`, the
 resolver MUST return one `{ provider, model, effort, policyVersion, planId }`
 under a fixed precedence, and the caller MUST NOT be able to declare intent.
 
 **Invariants**:
-- The request has exactly four fields. Any other (`intent`, `workload`,
+- The request has exactly these five fields. Any other (`intent`, `workload`,
   `kind`, `model`, `messages`, `prompt`, a key) is refused, never ignored
   (`parsePolicyRequest`).
 - `surface` is `chat | coding`. buildd's `agent` is `coding` at this boundary
@@ -84,12 +84,34 @@ under a fixed precedence, and the caller MUST NOT be able to declare intent.
 - `DEFAULT_MODEL_POLICY` equals buildd's `TIER_DEFAULTS`
   (`policy/contract.test.ts`).
 
+- `billing` is `api` (default) or `subscription`. It says how the caller pays,
+  which decides what is callable, so it is a fact about the caller and not an
+  intent. `api` resolves exactly as above; the decision echoes `billing`.
+- A `subscription` request (a seat login on the caller's machine: Claude Code
+  is `anthropic`, Codex is `openai-codex`) resolves against
+  `policy.subscription` only: an override for app/workspace (workspace > app)
+  → `subscription.tiers[tier]` → `DEFAULT_SUBSCRIPTION_POLICY`
+  (`pickSubscriptionRoutes`). The answer is the chain's first route plus
+  `fallbacks`, in order, tried when the one before is walled or out of budget
+  before it did any work. Chains name seat providers only, 1-8 routes.
+  Experiments do not apply. A runner's `authType: oauth` is a seat, but buildd's
+  own claims do not resolve with `billing` yet.
+- A client sends `billing` only when it is `subscription`, so an `api` request
+  reaches a service that predates the field unchanged. A subscription decision
+  is refused unless its primary and every fallback are seat providers; its
+  experiment is dropped, and an `api` decision's `fallbacks` are dropped.
+- A client never serves an `api` answer to a `subscription` request (a service
+  that predates billing), and caches per billing.
+
 **Acceptance criteria**:
 - AC-1: WHEN a policy maps `chat.standard` and `coding.standard` differently THEN
   the same `tier: 'standard'` resolves to each per surface.
 - AC-2: WHEN a request carries `intent` THEN it is refused with `unknown field intent`.
 - AC-3: WHEN a policy leaves a tier unset THEN the decision comes from the
   fallback with `source: 'bundled'`.
+- AC-7: WHEN a `subscription` request's tier is unset in `policy.subscription`
+  THEN the decision is the bundled subscription chain (`source: 'bundled'`),
+  never the `api` mapping.
 
 ## Fallback
 
@@ -116,8 +138,11 @@ no provider secret MUST ever cross the policy boundary.
 - A remote decision carrying a credential-shaped key or value anywhere is
   refused and the client falls back (`parsePolicyDecision`,
   `findCredentialLike`); accepted decisions are rebuilt from known fields only.
-- The Worker's env is `POLICY_TOKENS` and `MODEL_POLICY`, nothing else; a buildd
-  key is not a policy token; an empty or malformed token ring answers 503.
+- The Worker's env is `POLICY_TOKENS`, `MODEL_POLICY` and per-consumer
+  `POLICY_TOKEN_<ID>` secrets, nothing else; a buildd key is not a policy
+  token. A malformed ring is void; with no valid token anywhere, every `/v1`
+  route answers 503. Worker secrets are write-only, so a per-consumer secret
+  is how a consumer is added or rotated without knowing the others' tokens.
 - The Worker imports only `@buildd/ai-kit/policy` (`imports.test.ts`).
 
 ## Experiments and outcomes
