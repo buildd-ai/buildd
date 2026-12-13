@@ -135,6 +135,7 @@ import {
   type PersonalCredentialDecision,
 } from './personal-credential-injection';
 import { resolveClaudeModelRoute, routeUsesOauthSeat, type ClaudeModelRoute } from './claude-model-route';
+import { claimBilling, codexRunsOnOwnLogin } from './claim-billing';
 import { applyWallFallbackCredentials, type WallFallbackPlan } from './wall-fallback-injection';
 import { loadWallFallbackSetting, resolveTeamWallFallback, teamWallCover, type TeamWallFallback } from '@/lib/provider-wall-fallback';
 import { heldForWall, isSubscriptionPinned, wallFallbackRoute, WALL_FALLBACK_CONTEXT_KEY, type WallFallbackSetting } from '@buildd/core/wall-fallback';
@@ -2319,6 +2320,39 @@ export async function POST(req: NextRequest) {
     let guardTier: RegistryTier = tierForModelId(routingDecision.model);
     const modelRejections: Omit<DispatchModelRejection, 'fallback'>[] = [];
     const runnerCliVersion = body.environment?.claudeCliVersion;
+    // The credential-policy decision below, read once: billing needs to know
+    // whether the requester's own key replaces the runner's login.
+    let credentialDecisionP: ReturnType<typeof decidePersonalCredential> | null = null;
+    const personalCredentialFor = () => (credentialDecisionP ??= decidePersonalCredential({
+      task: task as any,
+      teamId: taskTeamId!,
+      workspaceId: task.workspaceId,
+      accountId: account.id,
+      runnerFeatures: body.runnerFeatures,
+      cloud: cloudExecutor,
+      interactive: !!interactiveSession,
+    }, personalCredentialDeps));
+    // How this run pays for its model (./claim-billing): a seat login resolves
+    // the tier against the subscription chain, everything else as before.
+    // The backend is final here, so the chain's order (Claude, then Codex) is
+    // already applied by the failover above.
+    const taskBackend: 'claude' | 'codex' = (task as any).backend === 'codex' ? 'codex' : 'claude';
+    const billing = await claimBilling({
+      authType: account.authType,
+      cloudExecutor,
+      runsOnCallersSeat,
+      backend: taskBackend,
+      wallFallback: wallFallbackPlans.has(task.id),
+      personalKey: async () => !!taskTeamId && (await personalCredentialFor()).kind === 'personal',
+      claudeRoute: () => claudeRouteFor(taskTeamId, task.workspaceId),
+      codexOnOwnLogin: async () => codexRunsOnOwnLogin({
+        runnerHasCodexBackend,
+        capabilities,
+        serverCredential: !!process.env.ENCRYPTION_KEY && !!taskTeamId
+          && await workspaceHasCodex({ teamId: taskTeamId, accountId: account.id, workspaceId: task.workspaceId }),
+      }),
+    });
+    const tierOpts = { billing, backend: taskBackend };
     const dispatchCatalog = await getCachedOpenRouterCatalog();
     // Central certification (model-certification.ts): floors learned by the
     // probe, so a model certified after this build shipped is served and gated
@@ -2396,6 +2430,7 @@ export async function POST(req: NextRequest) {
           task.workspaceId,
           'agent',
           runnerCliVersion,
+          tierOpts,
         );
         resolvedModel = entry.model;
         resolvedTierMeta = { tier: derivedTier, provider: entry.provider, source: entry.source, ...(entry.policy ? { policy: entry.policy } : {}) };
@@ -2444,7 +2479,7 @@ export async function POST(req: NextRequest) {
       } else {
         // No team, so no registry: the policy's default layer still answers,
         // rather than handing the runner a bare router alias to interpret.
-        const entry = await resolveTierEntry(derivedTier, null, task.workspaceId, 'agent', runnerCliVersion);
+        const entry = await resolveTierEntry(derivedTier, null, task.workspaceId, 'agent', runnerCliVersion, tierOpts);
         resolvedModel = entry.model;
         resolvedTierMeta = { tier: derivedTier, provider: entry.provider, source: entry.source, ...(entry.policy ? { policy: entry.policy } : {}) };
         modelSource = tierModelSource(entry.source);
@@ -2463,7 +2498,7 @@ export async function POST(req: NextRequest) {
       let fallbacks = tierEntryModel ? [tierEntryModel] : [];
       if (!tierEntryModel && taskTeamId && !checkDispatchModel(resolvedModel, dispatchCatalog, certifications).ok) {
         // A rejected pin: fall back to the workspace default for its family.
-        const entry = await resolveTierEntry(guardTier, taskTeamId, task.workspaceId, 'agent', runnerCliVersion);
+        const entry = await resolveTierEntry(guardTier, taskTeamId, task.workspaceId, 'agent', runnerCliVersion, tierOpts);
         fallbacks = [{ model: entry.model, source: tierModelSource(entry.source) }];
         resolvedTierMeta = { tier: guardTier, provider: entry.provider, source: entry.source, ...(entry.policy ? { policy: entry.policy } : {}) };
       }
@@ -2586,15 +2621,7 @@ export async function POST(req: NextRequest) {
     // one is held here, before a worker exists, with the reason named. The
     // backend is final by now (failover and provider toggles ran above).
     if (taskTeamId) {
-      const credentialDecision = await decidePersonalCredential({
-        task: task as any,
-        teamId: taskTeamId,
-        workspaceId: task.workspaceId,
-        accountId: account.id,
-        runnerFeatures: body.runnerFeatures,
-        cloud: cloudExecutor,
-        interactive: !!interactiveSession,
-      }, personalCredentialDeps);
+      const credentialDecision = await personalCredentialFor();
       if (credentialDecision.kind === 'refuse') {
         deferTask(task, 'no_personal_credential', { ...credentialDecision.detail });
         continue;

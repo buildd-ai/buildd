@@ -261,6 +261,21 @@ describe('resolveTierEntry — platform default', () => {
     expect(mockFindMany).not.toHaveBeenCalled();
   });
 
+  it('a subscription claim skips the platform default and the catalog: they are the api mapping', async () => {
+    mockFindMany.mockResolvedValue([]);
+    mockPlatformDefaults = new Map([['premium', platformRow('premium', 'claude-opus-5')]]);
+    mockGetCachedOpenRouterCatalog.mockReturnValue(Promise.resolve([
+      catalogEntry({ id: 'claude-opus-5-5', created: 1_790_000_000, input: 4 }),
+    ]));
+    const seat = await resolveTierEntry('premium', TEAM_A, null, 'agent', null, { billing: 'subscription' });
+    expect(seat.source).toBe('default');
+    expect(seat.policy).toMatchObject({ billing: 'subscription', version: 'bundled-subscription' });
+    expect(mockGetCachedOpenRouterCatalog).not.toHaveBeenCalled();
+    // The same claim as api still gets the platform default.
+    const api = await resolveTierEntry('premium', TEAM_A, null, 'agent', null, { billing: 'api' });
+    expect(api).toMatchObject({ model: 'claude-opus-5', source: 'platform' });
+  });
+
   it('a tier without a platform row falls through to the catalog and the bundled default', async () => {
     mockFindMany.mockResolvedValue([]);
     mockPlatformDefaults = new Map([['premium', platformRow('premium', 'claude-opus-5')]]);
