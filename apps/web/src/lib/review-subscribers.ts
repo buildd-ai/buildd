@@ -161,7 +161,9 @@ export const reviewSubscribers: readonly AnySubscriber[] = [
     // leaves the old status, which is no worse than before, and is logged, not paged per close.
     const outcome = await settleClosedPrHead({ installationId: e.installationId, repoFullName: e.repoFullName, prNumber: e.prNumber })
       .catch((err) => { console.warn(`[webhook] settling the review status on closed PR #${e.prNumber} failed:`, err); return null; });
-    if (outcome === 'settled') console.log(`[webhook] review status settled on closed PR #${e.prNumber} (${e.merged ? 'merged' : 'closed'})`);
+    if (outcome && outcome !== 'unchanged' && outcome !== 'skipped_unlinked') {
+      console.log(`[webhook] review status on closed PR #${e.prNumber} (${e.merged ? 'merged' : 'closed'}): ${outcome}`);
+    }
   }),
   // An on-demand review can wait on the PR itself (`callbackOn: 'merge'`), and
   // a PR closed mid-review never reaches a verdict: either way, tell the

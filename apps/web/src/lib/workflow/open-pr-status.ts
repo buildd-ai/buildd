@@ -484,7 +484,7 @@ async function openPullsAtLive(installationId: number, repoFullName: string, sha
  */
 export async function settleClosedPrHead(
   p: { installationId: number; repoFullName: string; prNumber: number },
-  deps: Pick<OpenPrStatusDeps, 'exec' | 'repos' | 'statusOf' | 'publish'> & {
+  deps: OpenPrStatusDeps & {
     getPull?: (installationId: number, repoFullName: string, prNumber: number) => Promise<(OpenPull & { state?: string; merged?: boolean }) | null>;
     openPullsAt?: (installationId: number, repoFullName: string, sha: string) => Promise<Array<{ number: number }> | null>;
     republishOpen?: (p: { installationId: number; repoFullName: string; prNumber: number }) => Promise<unknown>;
@@ -507,7 +507,7 @@ export async function settleClosedPrHead(
   await (deps.publish ?? publishLive)(p.installationId, { repoFullName, sha, context: LANDING_STATUS_CONTEXT, state: want.state, description: want.description });
   const after = await (deps.getPull ?? getPullLive)(p.installationId, repoFullName, p.prNumber).catch(() => null);
   if (after && after.state !== 'closed') {
-    await (deps.republishOpen ?? ((q) => publishOpenPrHead(q, { exec })))({ installationId: p.installationId, repoFullName, prNumber: p.prNumber });
+    await (deps.republishOpen ?? ((q) => publishOpenPrHead(q, { ...deps, exec })))({ installationId: p.installationId, repoFullName, prNumber: p.prNumber });
     return 'reopened';
   }
   return 'settled';

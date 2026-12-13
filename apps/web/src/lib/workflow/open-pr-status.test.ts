@@ -521,3 +521,35 @@ describe('a closed PR: its head\'s pending Buildd / Review approval is settled a
     expect(h.writes).toEqual([]);
   });
 });
+
+describe('a closed-unmerged PR reopened while its head was settled: the real open-PR path answers it', () => {
+  const sha = H(8);
+  function reopenRun(o: { review: 'not_requested' | 'in_progress'; foreign?: number[] }) {
+    const h = harness({
+      pulls: [{ number: 9, sha }], review: o.review, foreign: o.foreign,
+      shown: { [`${sha}|${CONTEXT}`]: { state: 'pending', description: 'Review in progress: 8888888 is waiting for its review' } },
+    });
+    let reads = 0;
+    const getPull = async () => {
+      reads++;
+      // Closed at the settle's first read, open again by its re-read.
+      return { number: 9, state: reads === 1 ? 'closed' : 'open', merged: false, user: { login: 'dev' }, head: { sha, ref: 'feat/9', repo: { full_name: REPO } }, base: { ref: 'dev', repo: { full_name: REPO } } };
+    };
+    const run = () => settleClosedPrHead({ installationId: 1, repoFullName: REPO, prNumber: 9 }, { ...h.deps, getPull, openPullsAt: async () => [] });
+    return { ...h, run };
+  }
+
+  test('a PR buildd answers for gets its pending status back over the closed failure', async () => {
+    const h = reopenRun({ review: 'in_progress' });
+    expect(await h.run()).toBe('reopened');
+    expect(h.writes.map((w) => w.state)).toEqual(['failure', 'pending']);
+    expect(h.statuses.get(`${sha}|${CONTEXT}`)!.state).toBe('pending');
+  });
+
+  test('a foreign PR the open path leaves alone keeps the failure: never a success nobody reviewed', async () => {
+    const h = reopenRun({ review: 'not_requested', foreign: [9] });
+    expect(await h.run()).toBe('reopened');
+    expect(h.writes.map((w) => w.state)).toEqual(['failure']);
+    expect(h.statuses.get(`${sha}|${CONTEXT}`)!.state).toBe('failure');
+  });
+});
