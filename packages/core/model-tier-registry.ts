@@ -26,11 +26,12 @@
  *
  * A claim for a subscription seat (`opts.billing: 'subscription'`, agent
  * surface only) keeps 1–4: a registry row is still the team's deliberate pin.
- * Below them it asks the seat mapping instead of the api one: the policy
- * service with `billing: 'subscription'`, else the bundled seat chain
- * (DEFAULT_SUBSCRIPTION_POLICY). The platform default (5) and the catalog
- * pick (7) are the api mapping's default layer (an OpenRouter-priced pick,
- * not a seat's catalog), so a seat claim skips them. The entry is the chain's
+ * It keeps 5 for a Claude claim when the platform default names an anthropic
+ * model (a platform admin's pin). Below that it asks the seat mapping instead
+ * of the api one: the policy service with `billing: 'subscription'`, else the
+ * bundled seat chain (DEFAULT_SUBSCRIPTION_POLICY). The catalog pick (7) is
+ * the api mapping's default layer (an OpenRouter-priced pick, not a seat's
+ * catalog), so a seat claim skips it. The entry is the chain's
  * route for the claim's backend (`subscriptionTierEntry`).
  *
  * Resolution happens at claim time so a registry update affects already-queued tasks
@@ -218,9 +219,22 @@ export async function resolveTierEntry(
   }
 
   if (seat) {
-    // The seat mapping: the service's chain, else the bundled chain. Never
-    // the api layers below, whose models a seat's catalog may refuse.
+    // The platform default is a platform admin's pin (a rollback, say), so it
+    // holds on a Claude seat too, as long as it names a Claude model. A
+    // Codex seat cannot run it, so it goes on to the chain.
     const backend = opts.backend ?? 'claude';
+    if (backend === 'claude') {
+      const platform = (await loadPlatformTierDefaults()).get(tier);
+      if (platform?.provider === 'anthropic') {
+        return {
+          provider: platform.provider, model: platform.model, source: 'platform',
+          policy: { ...bundledMeta('buildd-platform', surface), billing: 'subscription' },
+        };
+      }
+    }
+    // Then the seat mapping: the service's chain, else the bundled chain.
+    // Never the api layers below (service api answer, catalog), whose models
+    // a seat's catalog may refuse.
     const remote = await resolveRemoteTier(tier, workspaceId, surface, 'subscription');
     return subscriptionTierEntry(remote ?? bundledSubscriptionDecision(tier), backend);
   }

@@ -2374,7 +2374,7 @@ export async function POST(req: NextRequest) {
         // The runner's own OPENAI_BASE_URL points Codex somewhere of its choosing: not known to be the seat.
         machineBaseUrl: body.codexBaseUrlOverride === true,
         // Same test as ./agent-endpoint-injection: attached only when it wins the ranking.
-        teamEndpoint: runnerSupportsEndpointForCapabilityCheck && !!taskTeamId
+        teamEndpoint: runnerSupportsEndpointForCapabilityCheck && !!taskTeamId && !!process.env.ENCRYPTION_KEY
           && (await resolveAgentModelRoute({ teamId: taskTeamId, workspaceId: task.workspaceId, accountId: account.id, backend: 'codex' }))?.winner === 'endpoint',
       }),
     });
@@ -2467,7 +2467,7 @@ export async function POST(req: NextRequest) {
         if (experimentDraw) {
           const treatment = await applyModelRoutingTreatment(experimentDraw, {
             controlModel: entry.model, routerReason: routingDecision.reason, taskTier, backend: task.backend,
-            resolveTier: (t) => resolveTierEntry(t, taskTeamId, task.workspaceId, 'agent'),
+            resolveTier: (t) => resolveTierEntry(t, taskTeamId, task.workspaceId, 'agent', null, tierOpts),
             clientCanServe: clientCanServe('routing_experiment'),
           });
           if (treatment && (!tierWithin(treatment.tier, ceiling.max) || !withinCeiling(treatment.model))) {
@@ -2485,7 +2485,9 @@ export async function POST(req: NextRequest) {
         // unless the team has a split pool on this tier and the task is
         // eligible. A task in the model-routing experiment serves the
         // incumbent: one experiment per unit. Never throws, never defers.
-        poolDraw = await drawAgentPoolArm({
+        // Not on a seat claim: pool arms are api-priced challengers, and the
+        // policy runs no experiments on seats (a wall makes a split unreadable).
+        poolDraw = billing === 'subscription' ? null : await drawAgentPoolArm({
           teamId: taskTeamId, tier: derivedTier, task: task as any,
           workspace: task.workspace as any, workspaceOverride: entry.source === 'workspace',
           explicitModel: explicit, roleModel, budgetPressure: dailyBudgetPct,

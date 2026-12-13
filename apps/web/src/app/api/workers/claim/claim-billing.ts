@@ -25,12 +25,14 @@
  *   provider wins);
  * - Codex: the runner uses its machine `codex login` before any delivered key
  *   (`decideCodexLogin`, apps/runner/src/host-seat.ts), so a runner reporting
- *   `CODEX_HOME` runs on it, unless the team's OpenAI-compatible endpoint is
+ *   `CODEX_HOME` and no `OPENAI_API_KEY` runs on it, unless the team's OpenAI-compatible endpoint is
  *   applied instead (it wins the ranking), or the runner points Codex at its
  *   own OPENAI_BASE_URL. The wall fallback is a Claude fallback and never touches
  *   a Codex run.
  *
- * Any doubt answers `api`: the pre-existing mapping.
+ * Any doubt the claim can see answers `api`: the pre-existing mapping. What
+ * the claim cannot see (an operator ANTHROPIC_BASE_URL, a runner's local
+ * model) reads as the seat, as it does for `resolveClaudeModelRoute`.
  */
 import type { PolicyBilling } from '@buildd/ai-kit/policy';
 import { routeUsesOauthSeat, type ClaudeModelRoute } from './claude-model-route';
@@ -70,10 +72,13 @@ export async function claimBilling(input: ClaimBillingInput): Promise<PolicyBill
     if (personal.personal && !personal.runnerLocalAllowed) return 'api';
     const native = await input.nativeOnly();
     if (input.backend === 'codex') return (await input.codexOnOwnLogin(native)) ? 'subscription' : 'api';
+    const route = await input.claudeRoute();
+    // The runner's own provider is machine config: a native pin does not move it off it.
+    if (route === 'runner_provider' || route === 'cloud_egress') return 'api';
     // A native pin skips the wall fallback and every server credential.
     if (native) return 'subscription';
     if (input.wallFallback || personal.personal) return 'api';
-    return routeUsesOauthSeat(await input.claudeRoute()) ? 'subscription' : 'api';
+    return routeUsesOauthSeat(route) ? 'subscription' : 'api';
   } catch (err) {
     console.warn('[claim] billing lookup failed; resolving the tier as api:', err);
     return 'api';
@@ -96,6 +101,10 @@ export function codexRunsOnOwnLogin(input: {
 }): boolean {
   if (!input.runnerHasCodexBackend) return false;
   if (!input.capabilities.includes('CODEX_HOME')) return false;
+  // CODEX_HOME is reported for the env var alone, with or without an
+  // auth.json; with OPENAI_API_KEY also present the run may well spend the
+  // key, so only a runner with no key in its env counts.
+  if (input.capabilities.includes('OPENAI_API_KEY')) return false;
   if (input.machineBaseUrl) return false;
   return input.nativeOnly || !input.teamEndpoint;
 }

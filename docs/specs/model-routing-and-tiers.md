@@ -197,7 +197,8 @@ standalone model policy (`docs/specs/model-policy.md`) over the team's registry
   `surfaces`, workspace rows → `overrides`) and resolves it with the kit's
   `pickRoute`: workspace+surface → workspace → team+surface → team. A tier the
   registry leaves unset goes to the platform default when a platform admin
-  has set one (`source: 'platform'`, below), then to the policy service when
+  has set one (`source: 'platform'`, below; on a subscription claim only for
+  Claude and an anthropic model), then to the policy service when
   one is configured (`BUILDD_MODEL_POLICY_URL`/`_TOKEN`; `source: 'policy'`),
   then the catalog pick, then the bundled policy (`TIER_DEFAULTS`, derived
   from `DEFAULT_MODEL_POLICY`). The entry carries `source` and `policy`
@@ -212,8 +213,9 @@ standalone model policy (`docs/specs/model-policy.md`) over the team's registry
   under `personal_only` strips the login (`api`); a Coding policy pinned to
   the machine (`runner_native`) withholds every server credential (seat); for
   Claude, otherwise, the wall fallback or a personal key is `api` and the
-  model route decides (`routeUsesOauthSeat`); for Codex, the machine's
-  `codex login` (`CODEX_HOME`) wins over any delivered key
+  model route decides (`routeUsesOauthSeat`; the runner's own provider is
+  `api` even under a native pin); for Codex, the machine's `codex login`
+  (`CODEX_HOME`, no `OPENAI_API_KEY` in its env) wins over any delivered key
   (`decideCodexLogin`) unless the team's agent endpoint wins the Codex
   ranking and is applied, or the runner points Codex at its own
   `OPENAI_BASE_URL`.
@@ -222,14 +224,18 @@ standalone model policy (`docs/specs/model-policy.md`) over the team's registry
 - A `subscription` claim keeps the registry's precedence (a team row is still
   the pin), then asks the seat mapping: the policy service with
   `billing: 'subscription'`, else the bundled seat chain
-  (`DEFAULT_SUBSCRIPTION_POLICY`). It skips the platform default and the
-  catalog pick, which are the api mapping's default layer. The entry is the
+  (`DEFAULT_SUBSCRIPTION_POLICY`). A Claude claim keeps an anthropic platform
+  default ahead of the chain (a platform admin's pin, a rollback included); a
+  Codex claim cannot run one and goes to the chain. It skips the catalog
+  pick, the api mapping's default layer. The entry is the
   chain's first route for the claim's final backend (`subscriptionTierEntry`:
   `anthropic` for Claude, `openai-codex` for Codex), and
   `context.resolvedTier.policy` records `billing: 'subscription'` and the
   routes after it as `fallbacks`. A chain with no route for the backend takes
-  that backend's bundled route (`source: 'bundled'`, no planId). Chat calls
-  never send billing.
+  that backend's bundled route (`policy.source: 'bundled'`, entry `source:
+  'default'`, no planId). Tier pool arms are not drawn on a subscription
+  claim, and a routing-experiment treatment arm resolves with its billing.
+  Chat calls never send billing.
 - No call site indexes `TIER_DEFAULTS` or reads registry rows to pick a model
   on its own (`packages/core/__tests__/model-policy-authority.test.ts`); code
   defaults come from `bundledTierEntry`. An exact model id pin is the one
@@ -297,8 +303,9 @@ standalone model policy (`docs/specs/model-policy.md`) over the team's registry
   the seat chain's Claude route and `context.resolvedTier.policy.billing` is
   `subscription`. GIVEN an `authType: 'api'` runner THEN the same claim
   resolves with `billing: 'api'` and the model is unchanged.
-- AC-31: GIVEN a subscription claim and a platform default for the tier WHEN
-  the tier resolves THEN the platform default and the catalog are not used;
+- AC-31: GIVEN a subscription claim and an anthropic platform default for the
+  tier WHEN a Claude claim resolves THEN the platform default serves it, and a
+  Codex claim gets the seat chain's Codex route; the catalog is never used.
   GIVEN a team registry row THEN the row wins and the service is not asked.
 - AC-21 (failure path): GIVEN a team admin who is not a platform operator
   WHEN they `PUT /api/model-tiers/policy` with `mode: 'soak'` THEN 403 and the
@@ -342,7 +349,10 @@ step.
 - `resolveTierEntry` consults it after the team's registry and before the
   policy service and the catalog pick (`packages/core/model-tier-registry.ts`),
   so a team or workspace row still wins, and a platform default is never
-  overridden by the service or by a newer catalog release. The entry reports
+  overridden by the service or by a newer catalog release. On a
+  subscription claim it applies to a Claude claim when it names an anthropic
+  model; a Codex seat cannot run it, so a Codex claim goes to the seat chain
+  (Tier registry resolution, above). The entry reports
   `source: 'platform'`; `explainTierAdoption` reports `selectedBy:
   'platform_default'` and a newer certified model as `withheld.reason:
   'platform'`.

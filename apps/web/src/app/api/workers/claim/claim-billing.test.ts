@@ -59,6 +59,10 @@ describe('claimBilling', () => {
     }))).toBe('subscription');
   });
 
+  it('the runner\'s own provider is api even under a native pin', async () => {
+    expect(await claimBilling(seatRunner({ nativeOnly: async () => true, claudeRoute: async () => 'runner_provider' }))).toBe('api');
+  });
+
   it('the native pin reaches the Codex login check', async () => {
     let seen: boolean | null = null;
     await claimBilling(seatRunner({ backend: 'codex', nativeOnly: async () => true, codexOnOwnLogin: async (n) => { seen = n; return true; } }));
@@ -89,9 +93,12 @@ describe('claimBilling', () => {
 describe('codexRunsOnOwnLogin', () => {
   const base = { runnerHasCodexBackend: true, capabilities: ['backend:codex', 'CODEX_HOME'], teamEndpoint: false, nativeOnly: false };
 
-  it('a machine codex login wins, even with OPENAI_API_KEY in the env (auth.json is read first)', () => {
+  it('a runner with local Codex auth and no key in its env runs on its login', () => {
     expect(codexRunsOnOwnLogin(base)).toBe(true);
-    expect(codexRunsOnOwnLogin({ ...base, capabilities: [...base.capabilities, 'OPENAI_API_KEY'] })).toBe(true);
+  });
+
+  it('CODEX_HOME with OPENAI_API_KEY may spend the key (no auth.json): not the seat', () => {
+    expect(codexRunsOnOwnLogin({ ...base, capabilities: [...base.capabilities, 'OPENAI_API_KEY'] })).toBe(false);
   });
 
   it('a team endpoint replaces it unless the Coding policy pins the machine', () => {

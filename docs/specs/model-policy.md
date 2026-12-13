@@ -206,13 +206,17 @@ second tier resolver in buildd.
   `apps/web/src/app/api/workers/claim/claim-billing.ts`): `subscription` when
   an `authType: 'oauth'` runner's run spends its own login, following the
   runner's own credential precedence (Claude: the model route is the seat, or
-  the Coding policy pins the machine; Codex: its machine `codex login`, which
-  beats a delivered key, with no team endpoint applied and no machine
-  `OPENAI_BASE_URL`; never under
-  `personal_only`), `api` otherwise. An api claim's request is unchanged (no `billing` field). A
-  subscription claim keeps registry rows first, then the service's seat chain,
-  then `DEFAULT_SUBSCRIPTION_POLICY`; never the platform default, the catalog
-  or the api mapping. The service's last good answer and its 30s cooldown are
+  the Coding policy pins the machine, and the runner's own provider is not
+  set; Codex: its machine `codex login` (`CODEX_HOME`, no `OPENAI_API_KEY`
+  in its env), which beats a delivered key, with no team endpoint applied and
+  no machine `OPENAI_BASE_URL`; never under `personal_only`), `api`
+  otherwise. An api claim's request is unchanged (no `billing` field). A
+  subscription claim keeps registry rows first, then (Claude only) an
+  anthropic platform default, then the service's seat chain, then
+  `DEFAULT_SUBSCRIPTION_POLICY`; never the catalog or the api mapping. A
+  Codex seat claim therefore carries a concrete Codex model id, where an api
+  claim's Claude id is dropped by the runner and Codex uses the account
+  default. The service's last good answer and its 30s cooldown are
   kept per billing (a call failed when the kit answered `cached` or
   `fallback`), so a seat request an old service cannot answer never takes api
   or chat calls off it. A live `bundled` seat answer drops any cached
@@ -224,9 +228,9 @@ second tier resolver in buildd.
   matches the chain's order for the bundled chain and any chain ordered
   Claude-then-Codex; buildd does not follow a chain that puts Codex first (a
   normal claim still starts on Claude), and does not retry a second route of
-  the same provider. A run
-  walled before its first tool call is the "usage wall is a wait" path: the
-  task is requeued without spending an attempt, and the next claim sees the
+  the same provider. A walled run (at any point, before its first tool call
+  included) is the "usage wall is a wait" path: the task is requeued without
+  spending an attempt, and the next claim sees the
   pause and fails over to the chain's next provider (when the task is not
   pinned to its backend and the team allows the other one). The served route's
   successors are recorded as `context.resolvedTier.policy.fallbacks`.
@@ -255,15 +259,21 @@ second tier resolver in buildd.
   `BUILDD_MODEL_POLICY_URL`/`_TOKEN` are set, buildd resolves locally (registry
   + bundled policy) and reports no outcomes.
 - buildd's own model-routing experiment and tier pools still draw arms on top
-  of the policy's decision; they are not yet policy experiments. They also
-  still draw on a subscription claim (the policy says experiments do not apply
-  to seats); left as it was to keep this change to the resolver.
+  of the policy's decision; they are not yet policy experiments. On a
+  subscription claim, tier pool arms (api-priced challengers) are not drawn,
+  and a routing-experiment treatment arm resolves its tier with the claim's
+  billing (the seat chain), so neither hands a seat an api pick.
+- An outcome report names the plan, not the route that ran: a Codex run
+  served from the second route of a chain reports against the chain's plan.
 - A seat route's `effort` is recorded on the entry but a claim delivers no
   tier effort to the runner (true of api routes too).
 - Codex's own login is read from the runner's claim capabilities
-  (`CODEX_HOME` without `OPENAI_API_KEY`). A machine `auth.json` that holds an
-  API key reads as a login; the runner reports the exact kind only in its
-  heartbeat (`codexAuthSource`), which the claim does not read. A Claude
+  (`CODEX_HOME` without `OPENAI_API_KEY`). `CODEX_HOME` is reported for the
+  env var alone, and a machine `auth.json` can hold an API key; either reads
+  as a login. The runner reports the exact kind only in its heartbeat
+  (`codexAuthSource`), which the claim does not read. Machine config the claim
+  cannot see (an operator `ANTHROPIC_BASE_URL`, a runner's local model) reads
+  as the seat, as it does for the existing seat predicate. A Claude
   route lookup that fails reads as the seat (the existing budget predicate),
   so billing can be `subscription` for a run that then gets a team key; the
   seat chain's Claude ids are API ids, so the run still starts. A runner whose
