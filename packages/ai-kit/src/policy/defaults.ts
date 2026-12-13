@@ -34,7 +34,7 @@ export const DEFAULT_MODEL_POLICY: ModelPolicy & { tiers: Record<KitTier, Policy
  * accepted). Claude follows the API tiers (premium-plus is Fable); Codex uses
  * its top model for the two premium tiers and its current coding model,
  * `gpt-6.2-sol`, below them (`gpt-6.1-terra` is its visual/computer-use
- * model). Each id was run on both seats on 2026-12-13. A team whose seat
+ * model). Each id was run on its own seat on 2026-12-13. A team whose seat
  * serves other models names them in its policy's `subscription` section.
  */
 export const DEFAULT_SUBSCRIPTION_POLICY: { version: string; tiers: Record<KitTier, PolicyRoute[]> } & SubscriptionPolicy = {

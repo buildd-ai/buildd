@@ -38,6 +38,29 @@ describe('billing: subscription', () => {
     expect(resolveModelPolicy(seat, { surface: 'chat', tier: 'standard', app: 'app2', workspaceId: 'ws1', billing: 'subscription' }).model).toBe('ws1-claude');
   });
 
+  it('the bundled chains are the ids the seats were checked with', () => {
+    // Pinned on purpose, not derived from the constant: a change here is a
+    // mapping change, and each new id is run on its seat first (defaults.ts).
+    expect(DEFAULT_SUBSCRIPTION_POLICY.tiers).toEqual({
+      'premium-plus': [
+        { provider: 'anthropic', model: 'claude-fable-5-2', effort: 'high' },
+        { provider: 'openai-codex', model: 'gpt-6.3-astra', effort: 'xhigh' },
+      ],
+      premium: [
+        { provider: 'anthropic', model: 'claude-opus-5-5' },
+        { provider: 'openai-codex', model: 'gpt-6.3-astra', effort: 'high' },
+      ],
+      standard: [
+        { provider: 'anthropic', model: 'claude-sonnet-5-5' },
+        { provider: 'openai-codex', model: 'gpt-6.2-sol', effort: 'medium' },
+      ],
+      budget: [
+        { provider: 'anthropic', model: 'claude-haiku-5-5' },
+        { provider: 'openai-codex', model: 'gpt-6.2-sol', effort: 'low' },
+      ],
+    });
+  });
+
   it('an unset subscription tier is the bundled chain, never the api mapping', () => {
     const d = resolveModelPolicy(seat, { surface: 'coding', tier: 'budget', billing: 'subscription' });
     const [first, ...rest] = DEFAULT_SUBSCRIPTION_POLICY.tiers.budget;
