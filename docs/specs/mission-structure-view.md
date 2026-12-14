@@ -8,6 +8,18 @@ summary: The mission detail Structure tab MUST render the full dependency DAG as
 domain: surfaces
 surfaces: [apps/web/src/lib/condensed-timeline.ts]
 verified_by: []
+assertions:
+  - id: "identify-chains"
+    type: "symbol"
+    name: "identifyChains"
+    path: "apps/web/src/lib/condensed-timeline.ts"
+  - id: "derive-stage"
+    type: "symbol"
+    name: "deriveStage"
+    path: "apps/web/src/lib/stage.ts"
+  - id: "condensed-timeline-tests"
+    type: "test_file"
+    path: "apps/web/src/lib/condensed-timeline.test.ts"
 related: [timeline-dependency-geometry, missions-tab-triage, mission-task-lifecycle, surface-ia-home-missions-initiatives, mission-flow-timeline]
 keywords: [dag, graph, structure view, canvas, topology, layout, dependency, blocked, stranded, contention edge]
 supersedes: []
