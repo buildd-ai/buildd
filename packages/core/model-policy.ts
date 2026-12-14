@@ -29,7 +29,7 @@
 import {
   createPolicyClient, pickRoute, remotePolicy, toPolicySurface, resolveModelPolicy, POLICY_MAX_STALE_SECONDS,
   type ModelPolicy, type OutcomeReport, type PolicyClient, type PolicyDecision, type PolicyObservation,
-  type PolicyRoute, type PolicySurface, type DecisionExperiment,
+  type PolicyRoute, type PolicySurface, type DecisionExperiment, type PolicyBilling,
 } from '@buildd/ai-kit/policy';
 import { shortHash } from '@buildd/ai-kit/decide';
 import type { Tier, TierEntry, TierProvider, TierSurface } from './model-tier-defaults';
@@ -47,6 +47,17 @@ export interface TierPolicyMeta {
   source: PolicyDecision['source'];
   surface: PolicySurface;
   experiment?: DecisionExperiment;
+  /**
+   * Set only when the claim resolved for a subscription seat (`claimBilling`,
+   * the claim route). Absent means `api`, as on the wire.
+   */
+  billing?: 'subscription';
+  /**
+   * Subscription only: the rest of the seat chain after the route served, in
+   * order. Recorded for the task page and outcome reports; the claim's own
+   * backend failover is what moves a walled run on to the next provider.
+   */
+  fallbacks?: PolicyRoute[];
 }
 
 // ── Registry → policy document ──────────────────────────────────────────────
@@ -124,13 +135,18 @@ export function registryPolicyVersion(rows: readonly RegistryPolicyRow[]): strin
   return `buildd-registry@${shortHash(canon)}`;
 }
 
-/** The policy request for a buildd tier lookup. `surface` null is the shared view. */
-function requestFor(tier: Tier, workspaceId: string | null | undefined, surface: TierSurface | null) {
+/**
+ * The policy request for a buildd tier lookup. `surface` null is the shared
+ * view. `billing` is sent only when it is `subscription` (the wire default is
+ * `api`), so an api request is byte-for-byte what it was before billing.
+ */
+function requestFor(tier: Tier, workspaceId: string | null | undefined, surface: TierSurface | null, billing: PolicyBilling = 'api') {
   return {
     surface: toPolicySurface(surface ?? 'agent'),
     tier,
     app: BUILDD_POLICY_APP,
     ...(workspaceId ? { workspaceId } : {}),
+    ...(billing === 'subscription' ? { billing } : {}),
   };
 }
 
@@ -177,6 +193,8 @@ export function metaFrom(decision: PolicyDecision): TierPolicyMeta {
     source: decision.source,
     surface: decision.surface,
     ...(decision.experiment ? { experiment: decision.experiment } : {}),
+    ...(decision.billing === 'subscription' ? { billing: 'subscription' as const } : {}),
+    ...(decision.billing === 'subscription' && decision.fallbacks?.length ? { fallbacks: decision.fallbacks.map((r) => ({ ...r })) } : {}),
   };
 }
 
@@ -203,7 +221,12 @@ export function remotePolicyConfigFromEnv(env: Record<string, string | undefined
 export const REMOTE_POLICY_COOLDOWN_MS = 30_000;
 
 let client: PolicyClient | null | undefined;
-let downUntil = 0;
+// Per billing: a seat request a service cannot answer (one that predates
+// billing answers api routes, which the kit refuses) must not take healthy
+// api and chat calls off the service too. A resolve failed when the kit
+// answered from its own cache or fallback (`cached` / `fallback`): read from
+// the call's own decision, so overlapping calls cannot blame each other.
+const downUntil: Record<PolicyBilling, number> = { api: 0, subscription: 0 };
 // Last good service answer per request, served while the service is down.
 // Every live resolve gets its own planId from the service (one plan per
 // claim or call), so a reused answer never carries one: outcomes from many
@@ -213,7 +236,8 @@ const lastGood = new Map<string, { decision: PolicyDecision; at: number }>();
 /** For tests: replace the remote client (null disables it); undefined re-reads env. */
 export function setRemotePolicyClient(c: PolicyClient | null | undefined): void {
   client = c;
-  downUntil = 0;
+  downUntil.api = 0;
+  downUntil.subscription = 0;
   lastGood.clear();
 }
 
@@ -226,7 +250,6 @@ export function buildRemotePolicyClient(cfg: RemotePolicyConfig, fetchImpl?: typ
   return createPolicyClient({
     policy: remotePolicy({ ...cfg, ...(fetchImpl ? { fetch: fetchImpl } : {}) }),
     onError: (e) => {
-      if (e.op === 'resolve') downUntil = Date.now() + REMOTE_POLICY_COOLDOWN_MS;
       console.warn(`[model-policy] ${e.op} ${e.code}: ${e.message}`);
     },
   });
@@ -258,19 +281,28 @@ export async function resolveRemoteTier(
   tier: Tier,
   workspaceId: string | null | undefined,
   surface: TierSurface | null,
+  billing: PolicyBilling = 'api',
 ): Promise<PolicyDecision | null> {
   const c = remoteClient();
   if (!c) return null;
-  const req = requestFor(tier, workspaceId, surface);
-  const key = `${req.surface}:${tier}:${workspaceId ?? ''}`;
+  const req = requestFor(tier, workspaceId, surface, billing);
+  // Per billing: a seat's last good chain is never served to an api claim, or the reverse.
+  const key = `${req.surface}:${tier}:${workspaceId ?? ''}:${billing}`;
   const stale = (): PolicyDecision | null => {
     const hit = lastGood.get(key);
     if (!hit || Date.now() - hit.at >= POLICY_MAX_STALE_SECONDS * 1000) return null;
     return { ...hit.decision, source: 'cached', planId: null };
   };
-  if (Date.now() < downUntil) return stale();
+  if (Date.now() < downUntil[billing]) return stale();
   try {
     const d = await c.resolve(req);
+    if (d.source === 'cached' || d.source === 'fallback') downUntil[billing] = Date.now() + REMOTE_POLICY_COOLDOWN_MS;
+    // A live service with no seat chain of its own for this caller: an
+    // override it used to have is gone, so its old chain must not linger.
+    if (billing === 'subscription' && d.source === 'bundled') {
+      lastGood.delete(key);
+      return null;
+    }
     if (d.source === 'bundled' || d.source === 'fallback') return stale();
     if (d.source === 'cached') return { ...d, planId: null };
     lastGood.set(key, { decision: d, at: Date.now() });
@@ -278,6 +310,51 @@ export async function resolveRemoteTier(
   } catch {
     return stale();
   }
+}
+
+// ── Subscription seats ──────────────────────────────────────────────────────
+
+/** The agent backends a buildd claim runs, and the seat provider each one is. */
+export type SeatBackend = 'claude' | 'codex';
+const SEAT_PROVIDER: Record<SeatBackend, PolicyRoute['provider']> = { claude: 'anthropic', codex: 'openai-codex' };
+
+/**
+ * The seat chain's answer for a claim whose backend is already final, as a
+ * `TierEntry`. The chain is in the policy's order (Claude first, then Codex);
+ * buildd's claim has already applied that order when it chose the backend
+ * (a walled Claude login fails over to Codex), so this serves the first
+ * route for that backend, and records the routes after it as `fallbacks`.
+ *
+ * A chain with no route for the backend (a team's `subscription` section
+ * naming only one provider) takes that backend's route from the bundled
+ * chain, reported as `bundled` with no planId: the service's plan did not
+ * pick it.
+ */
+export function subscriptionTierEntry(decision: PolicyDecision, backend: SeatBackend): TierEntry {
+  const chain: PolicyRoute[] = [
+    { provider: decision.provider, model: decision.model, ...(decision.effort ? { effort: decision.effort } : {}) },
+    ...(decision.fallbacks ?? []),
+  ];
+  const want = SEAT_PROVIDER[backend];
+  const at = chain.findIndex((r) => r.provider === want);
+  if (at < 0) {
+    const bundled = resolveModelPolicy(null, { surface: decision.surface, tier: decision.tier, billing: 'subscription' });
+    return subscriptionTierEntry(bundled, backend);
+  }
+  const route = chain[at];
+  const rest = chain.slice(at + 1);
+  return {
+    provider: route.provider as TierProvider,
+    model: route.model,
+    source: decision.source === 'bundled' ? 'default' : 'policy',
+    ...(route.effort ? { defaultEffort: route.effort } : {}),
+    policy: metaFrom({ ...decision, fallbacks: rest }),
+  };
+}
+
+/** The bundled seat chain for a tier (`DEFAULT_SUBSCRIPTION_POLICY`), as a decision. */
+export function bundledSubscriptionDecision(tier: Tier): PolicyDecision {
+  return resolveModelPolicy(null, { surface: 'coding', tier, app: BUILDD_POLICY_APP, billing: 'subscription' });
 }
 
 /** A service decision as a `TierEntry`. */

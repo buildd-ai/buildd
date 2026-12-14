@@ -314,3 +314,153 @@ describe('outcomes', () => {
     expect(policy.reviewVerdictObservations('escalate')).toEqual([{ type: 'review_verdict', verdict: 'escalate' }]);
   });
 });
+
+describe('subscription billing: a seat claim resolves against the seat chain', () => {
+  const sub = { billing: 'subscription' as const };
+  const codexSub = { billing: 'subscription' as const, backend: 'codex' as const };
+  const chainDecision = (req: PolicyRequest, extra: Partial<PolicyDecision> = {}): PolicyDecision => decision(req, 'seat-claude', {
+    billing: 'subscription',
+    fallbacks: [{ provider: 'openai-codex', model: 'seat-codex', effort: 'medium' }],
+    ...extra,
+  });
+
+  it('api billing is unchanged: the request carries no billing and the entry no seat fields', async () => {
+    mockFindMany.mockResolvedValue([]);
+    const svc = fakeService((req) => decision(req, 'svc-model'));
+    policy.setRemotePolicyClient(svc.client);
+    const entry = await resolveTierEntry('standard', TEAM, WS, 'agent', null, { billing: 'api' });
+    expect(svc.resolves[0]).toEqual({ surface: 'coding', tier: 'standard', app: 'buildd', workspaceId: WS });
+    expect(entry.model).toBe('svc-model');
+    expect(entry.policy?.billing).toBeUndefined();
+    expect(entry.policy?.fallbacks).toBeUndefined();
+  });
+
+  it('asks the service with billing subscription and serves the chain\'s Claude route to a Claude claim', async () => {
+    mockFindMany.mockResolvedValue([]);
+    const svc = fakeService((req) => chainDecision(req));
+    policy.setRemotePolicyClient(svc.client);
+    const entry = await resolveTierEntry('standard', TEAM, WS, 'agent', null, sub);
+    expect(svc.resolves[0]).toEqual({ surface: 'coding', tier: 'standard', app: 'buildd', workspaceId: WS, billing: 'subscription' });
+    expect(entry).toMatchObject({ provider: 'anthropic', model: 'seat-claude', source: 'policy' });
+    expect(entry.policy).toMatchObject({ billing: 'subscription', planId: 'plan-1', fallbacks: [{ provider: 'openai-codex', model: 'seat-codex' }] });
+  });
+
+  it('a Codex claim gets the chain\'s Codex route, its effort, and no fallbacks after it', async () => {
+    mockFindMany.mockResolvedValue([]);
+    policy.setRemotePolicyClient(fakeService((req) => chainDecision(req)).client);
+    const entry = await resolveTierEntry('standard', TEAM, WS, 'agent', null, codexSub);
+    expect(entry).toMatchObject({ provider: 'openai-codex', model: 'seat-codex', defaultEffort: 'medium', source: 'policy' });
+    expect(entry.policy?.fallbacks).toBeUndefined();
+  });
+
+  it('with no service, the bundled subscription chain answers, never the api mapping or catalog', async () => {
+    mockFindMany.mockResolvedValue([]);
+    const bundled = resolveModelPolicy(null, { surface: 'coding', tier: 'premium', billing: 'subscription' });
+    const claude = await resolveTierEntry('premium', TEAM, WS, 'agent', null, sub);
+    const codex = await resolveTierEntry('premium', TEAM, WS, 'agent', null, codexSub);
+    expect(claude).toMatchObject({ provider: 'anthropic', model: bundled.model, source: 'default' });
+    expect(claude.policy).toMatchObject({ billing: 'subscription', source: 'bundled', planId: null, version: 'bundled-subscription' });
+    expect(codex).toMatchObject({ provider: 'openai-codex', model: bundled.fallbacks![0].model, source: 'default' });
+    expect(mockCatalog).not.toHaveBeenCalled();
+  });
+
+  it('a team registry pin still wins on a seat, and the service is not asked', async () => {
+    mockFindMany.mockResolvedValue([row(null, null, 'admin-pick')]);
+    const svc = fakeService((req) => chainDecision(req));
+    policy.setRemotePolicyClient(svc.client);
+    const entry = await resolveTierEntry('standard', TEAM, WS, 'agent', null, codexSub);
+    expect(entry.model).toBe('admin-pick');
+    expect(entry.source).toBe('team');
+    expect(entry.policy?.billing).toBe('subscription');
+    expect(svc.resolves).toHaveLength(0);
+  });
+
+  it('a chain with no route for the claim\'s backend takes that backend\'s bundled route, with no planId', async () => {
+    mockFindMany.mockResolvedValue([]);
+    policy.setRemotePolicyClient(fakeService((req) => decision(req, 'seat-claude', { billing: 'subscription', fallbacks: [] })).client);
+    const entry = await resolveTierEntry('budget', TEAM, WS, 'agent', null, codexSub);
+    const bundled = resolveModelPolicy(null, { surface: 'coding', tier: 'budget', billing: 'subscription' });
+    expect(entry).toMatchObject({ provider: 'openai-codex', model: bundled.fallbacks![0].model, source: 'default' });
+    expect(entry.policy).toMatchObject({ source: 'bundled', planId: null });
+  });
+
+  it('billing only applies to the agent surface: a chat call stays on the api mapping', async () => {
+    mockFindMany.mockResolvedValue([]);
+    const svc = fakeService((req) => decision(req, 'svc-model'));
+    policy.setRemotePolicyClient(svc.client);
+    await resolveTierEntry('standard', TEAM, WS, 'chat', null, sub);
+    expect(svc.resolves[0].billing).toBeUndefined();
+  });
+
+  it('the outage cache is per billing: a seat\'s last chain is never served to an api claim', async () => {
+    mockFindMany.mockResolvedValue([]);
+    let up = true;
+    const svc = fakeService((req) => (up ? (req.billing === 'subscription' ? chainDecision(req) : decision(req, 'api-model')) : new Error('down')));
+    policy.setRemotePolicyClient(svc.client);
+    await resolveTierEntry('standard', TEAM, WS, 'agent', null, sub);
+    up = false;
+    const api = await resolveTierEntry('standard', TEAM, WS, 'agent');
+    expect(api.model).toBe(TIER_DEFAULTS.standard.model);
+    const seat = await resolveTierEntry('standard', TEAM, WS, 'agent', null, sub);
+    expect(seat).toMatchObject({ model: 'seat-claude' });
+    expect(seat.policy).toMatchObject({ source: 'cached', planId: null, billing: 'subscription' });
+  });
+});
+
+describe('subscription billing: service health is kept per billing', () => {
+  it('a seat request the service cannot answer does not cool down api calls', async () => {
+    mockFindMany.mockResolvedValue([]);
+    let calls = 0;
+    // A service that predates billing: answers an api decision to every request.
+    const old = (async (_url: string, init?: RequestInit) => {
+      calls++;
+      const req = JSON.parse(String(init?.body));
+      return Response.json({ ...decision({ ...req, billing: undefined }, 'svc-api'), billing: undefined });
+    }) as unknown as typeof fetch;
+    policy.setRemotePolicyClient(policy.buildRemotePolicyClient({ endpoint: 'https://policy.example', token: 't'.repeat(32) }, old));
+    const seat = await resolveTierEntry('standard', TEAM, WS, 'agent', null, { billing: 'subscription' });
+    expect(seat.policy).toMatchObject({ billing: 'subscription', version: 'bundled-subscription' });
+    const api = await resolveTierEntry('budget', TEAM, WS, 'agent');
+    expect(api.model).toBe('svc-api');
+    expect(calls).toBe(2);
+    // The seat side is cooling down: no third call.
+    await resolveTierEntry('premium', TEAM, WS, 'agent', null, { billing: 'subscription' });
+    expect(calls).toBe(2);
+  });
+
+  it('a live bundled seat answer drops a removed override instead of serving it as cached', async () => {
+    mockFindMany.mockResolvedValue([]);
+    let override = true;
+    const svc = fakeService((req) => decision(req, override ? 'override-seat' : 'unused', {
+      billing: 'subscription', source: override ? 'override' : 'bundled', fallbacks: [],
+    }));
+    policy.setRemotePolicyClient(svc.client);
+    expect((await resolveTierEntry('standard', TEAM, WS, 'agent', null, { billing: 'subscription' })).model).toBe('override-seat');
+    override = false;
+    const after = await resolveTierEntry('standard', TEAM, WS, 'agent', null, { billing: 'subscription' });
+    expect(after.model).toBe(resolveModelPolicy(null, { surface: 'coding', tier: 'standard', billing: 'subscription' }).model);
+    expect(after.policy).toMatchObject({ source: 'bundled', version: 'bundled-subscription' });
+  });
+});
+
+describe('subscription billing: overlapping calls', () => {
+  it('a seat failure that overlaps a healthy api call does not cool the api side down', async () => {
+    mockFindMany.mockResolvedValue([]);
+    let calls = 0;
+    const fetchImpl = (async (_url: string, init?: RequestInit) => {
+      calls++;
+      const req = JSON.parse(String(init?.body));
+      await new Promise((r) => setTimeout(r, req.billing === 'subscription' ? 1 : 5));
+      if (req.billing === 'subscription') return new Response('nope', { status: 503 });
+      return Response.json(decision(req, 'svc-api'));
+    }) as unknown as typeof fetch;
+    policy.setRemotePolicyClient(policy.buildRemotePolicyClient({ endpoint: 'https://policy.example', token: 't'.repeat(32) }, fetchImpl));
+    await Promise.all([
+      resolveTierEntry('budget', TEAM, WS, 'agent'),
+      resolveTierEntry('budget', TEAM, WS, 'agent', null, { billing: 'subscription' }),
+    ]);
+    const again = await resolveTierEntry('standard', TEAM, WS, 'agent');
+    expect(again.model).toBe('svc-api');
+    expect(calls).toBe(3);
+  });
+});
