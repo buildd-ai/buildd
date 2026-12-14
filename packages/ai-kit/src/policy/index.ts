@@ -15,9 +15,9 @@
  */
 
 export * from './types';
-export { DEFAULT_MODEL_POLICY } from './defaults';
+export { DEFAULT_MODEL_POLICY, DEFAULT_SUBSCRIPTION_POLICY } from './defaults';
 export {
-  resolveModelPolicy, pickRoute, findExperiment, allocationPoint, pickArm, type ResolveOptions,
+  resolveModelPolicy, pickRoute, pickSubscriptionRoutes, findExperiment, allocationPoint, pickArm, type ResolveOptions,
 } from './resolve';
 export {
   parsePolicyRequest, parsePolicyDecision, parseOutcomeReport, parseRoute, validateModelPolicy,

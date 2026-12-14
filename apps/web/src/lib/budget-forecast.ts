@@ -5,9 +5,22 @@ import { sqlOrderBy, sqlWhere } from '@buildd/core/db/relational-sql';
 import { readRound } from '@/lib/read-round';
 
 /**
+ * The worker rows the team monthly budget counts: real (per-token API) spend
+ * in any of the team's workspaces, from `since` by start time. Virtual
+ * (subscription-valued) cost never counts. The month's spend and the burn rate
+ * that projects it both read this, so they cannot disagree on basis or scope.
+ */
+function realTeamSpendWhere(teamId: string, since: Date) {
+  return and(
+    eq(workspaces.teamId, teamId),
+    eq(workers.costBasis, 'real'),
+    gte(sql`COALESCE(${workers.startedAt}, ${workers.createdAt})`, since),
+  );
+}
+
+/**
  * The team's real (per-token API) spend this UTC month, summed from worker
- * rows. The one figure the Health budget row and the budget line read; virtual
- * (subscription-valued) cost never counts.
+ * rows. The one figure the Health budget row and the budget line read.
  */
 export async function getRealMonthSpendUsd(teamId: string, now: Date = new Date()): Promise<number> {
   const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
@@ -15,11 +28,7 @@ export async function getRealMonthSpendUsd(teamId: string, now: Date = new Date(
     .select({ spend: sql<string>`COALESCE(SUM(${workers.costUsd}), '0')` })
     .from(workers)
     .innerJoin(workspaces, eq(workspaces.id, workers.workspaceId))
-    .where(and(
-      eq(workspaces.teamId, teamId),
-      eq(workers.costBasis, 'real'),
-      gte(sql`COALESCE(${workers.startedAt}, ${workers.createdAt})`, monthStart),
-    ));
+    .where(realTeamSpendWhere(teamId, monthStart));
   return parseFloat(row?.spend ?? '0') || 0;
 }
 
@@ -257,20 +266,17 @@ export async function getBudgetForecast(
       },
     }),
 
-    // Recent worker costs (last 24h) — for the pool burn rate across all scoped workspaces
-    recentWorkerRows: scopedWsIds.length > 0
-      ? db
-          .select({ costUsd: workers.costUsd })
-          .from(workers)
-          .where(and(
-            inArray(workers.workspaceId, scopedWsIds),
-            gte(workers.createdAt, new Date(now.getTime() - BURN_WINDOW_MS)),
-            sql`${workers.costUsd} > 0`,
-            // The burn rate projects the credit pool, which real usage never
-            // draws on (countsTowardAgentSdkCreditPool).
-            sql`${workers.costBasis} IS DISTINCT FROM ${'real'}`,
-          ))
-      : null,
+    // Recent worker costs (last 24h) for the burn rate. It projects the
+    // monthly budget, so it reads the rows that budget counts: the team's
+    // real spend (realTeamSpendWhere), not the viewer's workspace scope.
+    recentWorkerRows: db
+      .select({ costUsd: workers.costUsd })
+      .from(workers)
+      .innerJoin(workspaces, eq(workspaces.id, workers.workspaceId))
+      .where(and(
+        realTeamSpendWhere(teamId, new Date(now.getTime() - BURN_WINDOW_MS)),
+        sql`${workers.costUsd} > 0`,
+      )),
 
     // Codex provider wall — newest codex pause for the team. Provider pools
     // are team-wide, so this is not scoped by workspace.

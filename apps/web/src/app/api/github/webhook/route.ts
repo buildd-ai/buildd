@@ -26,7 +26,8 @@ import { workerOwnsPr, workspaceRepoMatches, prUrlFor } from '@/lib/repo-scope';
 import { emit } from '@/lib/core-emit';
 import { emitHeldReleaseOutcome } from '@/lib/task-outcome-event';
 import { handleReleasePrCiSuccess, settleHeldReleasesOnClose } from '@/lib/held-pr-tasks';
-import { PR_OPENED_POLICY, maybeAutoReviewUnownedPr, republishPrHeads } from '@/modules';
+import { PR_ACTIVITY_APPEND, PR_OPENED_POLICY, maybeAutoReviewUnownedPr, republishPrHeads } from '@/modules';
+import { announceStackedPr } from '@/lib/pr-stacked';
 import type { PrOwnerFact } from '@/lib/core-events';
 import { maybePostWorkTrackerIssueUpdate, runMergedPrWork } from '@/lib/pr-merged-work';
 import { completeTaskOnBranchMatchMerge, legacyCompleteTaskOnMerge } from '@/lib/pr-merged-legacy-task';
@@ -821,10 +822,14 @@ async function handlePullRequestEvent(event: {
     mergeable?: boolean | null;
     additions?: number;
     deletions?: number;
+    /** Commits ahead of the base: 0 means the branch now matches it. */
+    commits?: number;
   };
   installation?: { id: number };
   repository: { full_name: string; default_branch?: string };
   changes?: { base?: { ref?: { from?: string } } };
+  /** On `synchronize`: the head this push replaced. */
+  before?: string | null;
   /** Who acted: on `closed`, who closed the PR (`type` is `User` or `Bot`). */
   sender?: { login?: string | null; type?: string | null } | null;
 }) {
@@ -1084,6 +1089,23 @@ async function handlePullRequestEvent(event: {
         });
       }
 
+      // Stacked on another open PR (lib/pr-stacked.ts): the head branch also
+      // carries that PR's commits. Noted on the activity comment ("Stacked on
+      // #N") before the reviewer is dispatched below, whose prompt carries the
+      // same fact. At most four GitHub reads; never throws, never blocks.
+      if (event.installation && pr.head?.sha && (action === 'opened' || action === 'synchronize')) {
+        await announceStackedPr({
+          installationId: event.installation.id,
+          repoFullName: repository.full_name,
+          prNumber: pr.number,
+          headSha: pr.head.sha,
+          headRef: pr.head.ref ?? null,
+          baseRef: pr.base?.ref ?? null,
+          workspaceId: openWorker.workspaceId,
+          append: PR_ACTIVITY_APPEND,
+        });
+      }
+
       // A push to a PR buildd owns: the reviews module notes it on the PR and,
       // after a non-approving verdict, re-dispatches a reviewer at the new head.
       if (event.installation && action === 'synchronize') {
@@ -1091,7 +1113,10 @@ async function handlePullRequestEvent(event: {
           type: 'pr.synchronized',
           installationId: event.installation.id,
           repoFullName: repository.full_name,
-          pr: { number: pr.number, headSha: pr.head.sha, htmlUrl: pr.html_url, baseRef: pr.base?.ref ?? null, body: pr.body ?? null, draft: !!pr.draft },
+          pr: {
+            number: pr.number, headSha: pr.head.sha, htmlUrl: pr.html_url, baseRef: pr.base?.ref ?? null, body: pr.body ?? null, draft: !!pr.draft,
+            headRef: pr.head.ref ?? null, baseSha: pr.base?.sha ?? null, commits: pr.commits ?? null, before: event.before ?? null,
+          },
           worker: { id: openWorker.id, workspaceId: openWorker.workspaceId, taskId: openWorker.taskId ?? null, branch: openWorker.branch },
         });
       }
@@ -1413,6 +1438,10 @@ async function handlePullRequestEvent(event: {
       headSha: pr.head.sha,
       repoFullName: repository.full_name,
       installationId: event.installation?.id ?? null,
+      headRef: pr.head?.ref ?? null,
+      baseRef: pr.base?.ref ?? null,
+      baseSha: pr.base?.sha ?? null,
+      commits: pr.commits ?? null,
     });
     return;
   }

@@ -12,6 +12,8 @@
  *     2. a PR closed unmerged: where did its work go (after());
  *     3. supersession: cancel what the close made obsolete;
  *     4. dead-PR shutdown: close buildd-authored losers (fire-and-forget).
+ * - `pr.closed` unmerged / `pr.synchronized`: a branch left with no diff against
+ *   its base gets the alert and restore command (pr-activity-branch-matches-base.ts).
  * - `pr.review_submitted` / `pr.review_comment_created`: review text is
  *   captured for retrieval (deduped on GitHub's id), then a person's verdict
  *   on a mission PR goes on the mission timeline. Neither merges, completes a
@@ -33,6 +35,38 @@ import { detectPrSupersession, rescanOnMerge } from '@/lib/pr-supersession-detec
 import { reconcileSubjectEvent } from '@/lib/supersession';
 import { shutdownDeadBuilddPrs } from '@/lib/dead-pr-shutdown';
 import { reviewRowFromEvent, commentRowFromEvent, withOwner, type ReviewFeedbackRow } from '@/lib/review-feedback';
+
+/**
+ * A tracked PR whose branch now has no diff against its base
+ * (lib/pr-activity-branch-matches-base.ts): the alert with the last good head
+ * and the restore command, and its unstarted fix/review work cancelled. It never
+ * pushes, and never throws. Lazy: most deliveries are not this.
+ */
+async function surfaceIfBranchMatchesBase(p: {
+  installationId: number | null; repoFullName: string; prNumber: number;
+  headRef: string | null | undefined; headSha: string; baseRef: string | null | undefined; baseSha: string | null | undefined;
+  commits: number | null | undefined; before: string | null; closed: boolean;
+  workspaceId: string; ownerTaskId: string | null;
+}): Promise<void> {
+  if (p.installationId == null || !p.headRef || !p.headSha) return;
+  try {
+    const { defaultBranchMatchesBaseDeps, surfaceBranchMatchesBase } = await import('@/lib/pr-activity-branch-matches-base');
+    const input = {
+      repoFullName: p.repoFullName, prNumber: p.prNumber, branch: p.headRef, headSha: p.headSha,
+      baseSha: p.baseSha ?? null, baseRef: p.baseRef ?? null, commits: p.commits, before: p.closed ? null : p.before,
+      closed: p.closed, workspaceId: p.workspaceId, ownerTaskId: p.ownerTaskId,
+    };
+    const result = await surfaceBranchMatchesBase(input, defaultBranchMatchesBaseDeps({
+      installationId: p.installationId, repoFullName: p.repoFullName, prNumber: p.prNumber,
+      workspaceId: p.workspaceId, ownerTaskId: p.ownerTaskId, baseRef: input.baseRef, headSha: p.headSha,
+    }));
+    if (result.outcome === 'alerted') {
+      console.warn(`[webhook] PR #${p.prNumber} on ${p.repoFullName}: branch now matches its base; last good head ${result.goodSha?.slice(0, 7) ?? 'unknown'}; cancelled ${result.cancelledTaskIds.length} queued task(s)`);
+    }
+  } catch (err) {
+    console.error(`[webhook] branch-matches-base check failed for PR #${p.prNumber}:`, err);
+  }
+}
 
 /**
  * A PR merged, measured against its agent review. A merge while a
@@ -166,6 +200,17 @@ export const reviewSubscribers: readonly AnySubscriber[] = [
       await rescan();
     }
   }),
+  // Closed unmerged right after a push that left the branch matching its base
+  // (GitHub closes such a PR itself): the alert, naming the close. Before the
+  // reconcile below, so the alert counts the queued work this close cancels.
+  subscriber('reviews', 'pr.closed', 'branch-matches-base-on-close', async e => {
+    if (e.merged) return;
+    await surfaceIfBranchMatchesBase({
+      installationId: e.installationId, repoFullName: e.repoFullName, prNumber: e.prNumber,
+      headRef: e.headRef, headSha: e.headSha, baseRef: e.baseRef, baseSha: e.baseSha, commits: e.commits,
+      before: null, closed: true, workspaceId: e.workspaceId, ownerTaskId: e.taskId,
+    });
+  }),
   // The reconciler cancels what the close made obsolete: a live reviewer and
   // open fixes on a merge, unstarted fixes on a close, and anchored tasks whose
   // subject is now dead. Idempotent; never throws.
@@ -196,6 +241,17 @@ export const reviewSubscribers: readonly AnySubscriber[] = [
     shutdownDeadBuilddPrs(e.workspaceId, e.prNumber, e.merged, e.installationId, e.repoFullName).catch(err =>
       console.error(`[webhook] dead-pr-shutdown failed for PR #${e.prNumber}:`, err),
     );
+  }),
+
+  // ── pr.synchronized ───────────────────────────────────────────────────────
+  // A push that left the branch with no diff against its base: the alert with the
+  // last good head and the restore command, and queued fix/review work cancelled.
+  subscriber('reviews', 'pr.synchronized', 'branch-matches-base-on-push', async e => {
+    await surfaceIfBranchMatchesBase({
+      installationId: e.installationId, repoFullName: e.repoFullName, prNumber: e.pr.number,
+      headRef: e.pr.headRef, headSha: e.pr.headSha, baseRef: e.pr.baseRef, baseSha: e.pr.baseSha, commits: e.pr.commits,
+      before: e.pr.before ?? null, closed: false, workspaceId: e.worker.workspaceId, ownerTaskId: e.worker.taskId,
+    });
   }),
 
   // ── pr.review_submitted / pr.review_comment_created ───────────────────────
@@ -259,5 +315,12 @@ export const reviewSubscribers: readonly AnySubscriber[] = [
     const { sweepOrphanAgentPrs } = await import('@/lib/pr-attention-orphan-sweep');
     const r = await sweepOrphanAgentPrs(e.at);
     console.log(`[OrphanPrSweep] workspaces=${r.workspaces} openAgentPrs=${r.openAgentPrs} orphans=${r.orphans} adopted=${r.adopted} unattributed=${r.unattributed} deferred=${r.deferred} errors=${r.errors}`);
+  }),
+  // Hourly: a CI or review fix no runner has claimed says so on its PR, once
+  // (lib/pr-activity-fix-waiting-sweep.ts).
+  subscriber('reviews', 'sweep.pr_hourly', 'fix-waiting-runner-sweep', async e => {
+    const { sweepFixesWaitingForRunner } = await import('@/lib/pr-activity-fix-waiting-sweep');
+    const n = await sweepFixesWaitingForRunner(e.at);
+    console.log(`[FixWaitingRunner] announced=${n}`);
   }),
 ];

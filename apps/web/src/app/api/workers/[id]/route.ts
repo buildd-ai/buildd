@@ -90,6 +90,8 @@ import { approvedAwaitingMergeTitle } from '@/lib/reviewer-evidence';
 import { isTaskKind, stampTaskKindIfAbsent } from '@/lib/task-kind';
 import { appendPrActivity, taskActivityUrl } from '@/lib/pr-activity-comment';
 import { announceFixEnded } from '@/lib/pr-activity-fix-claimed';
+import { handleFixNoChange, isNoChange } from '@/lib/fix-no-change';
+import { fixNoChangeDeps } from '@/lib/fix-no-change-deps';
 import { legacyRepairCompletionGate, legacyReviewFixCompletionGate, type LegacyRepairGateDeps, type LegacyReviewFixGateDeps } from '@/lib/repair-completion';
 import { legacyDiffTouchesFindings, fixedElsewhereOf, noopEvidenceOf, blockedOnBaseOf, attemptEndFromPatch, fixCompletionGate, isKernelReviewRound, isRepairRole, notOwnerTaskSql, projectOwnerEnd, projectRequeue, recordLocalHead, requeueingAttemptIsCurrentSql, taskRetryCoversAttemptEnd } from '@/lib/workflow/seam';
 import { endedAtOf, isOwnerTask, reopenOwner, withdrawOwner } from '@/lib/workflow/owner-attempt';
@@ -115,7 +117,7 @@ import { redactSecretsInBody } from '@buildd/core/redaction';
 import { decrypt } from '@buildd/core/secrets';
 import type { LoopVerdict } from '@/lib/completion-policy';
 import type { HeldOutcomeAnalytics, SlotFailure } from '@/lib/core-events';
-import { COMPLETION_POLICIES, MISSION_SHIPPING_PR_MERGED, RECOVERABLE_BLOCKER_REPAIR, reconcileRecoverableBlockerRepair, republishPrHeads } from '@/modules';
+import { COMPLETION_POLICIES, FIX_NO_CHANGE_HOOKS, MISSION_SHIPPING_PR_MERGED, RECOVERABLE_BLOCKER_REPAIR, reconcileRecoverableBlockerRepair, republishPrHeads } from '@/modules';
 import type { TaskHandoff, PathCollisionNotice } from '@buildd/shared';
 import { VISUAL_AUDITOR_ROLE_SLUG, TERMINAL_WORKER_STATUSES, isTerminalWorkerStatus, INTERACTIVE_WORKER_RUNNER } from '@buildd/shared';
 import { reportWorkerModelIncident } from '@/lib/model-compatibility-incident';
@@ -1981,7 +1983,7 @@ async function patchWorker(
         // PR wrongly pointed at trunk. Title alone would exempt nothing.
         // `backend` decides whether this session's spend draws on the Agent
         // SDK credit pool (countsTowardAgentSdkCreditPool).
-        .select({ kind: tasks.kind, pathManifest: tasks.pathManifest, status: tasks.status, outputRequirement: tasks.outputRequirement, missionId: tasks.missionId, scheduleId: tasks.scheduleId, mode: tasks.mode, category: tasks.category, context: tasks.context, creationSource: tasks.creationSource, outputSchema: tasks.outputSchema, title: tasks.title, description: tasks.description, taskClass: tasks.taskClass, backend: tasks.backend, roleSlug: tasks.roleSlug, reviewerRetryPrNumber: tasks.reviewerRetryPrNumber, reviewerRetryHeadSha: tasks.reviewerRetryHeadSha, ciRetryPrNumber: tasks.ciRetryPrNumber, conflictRetryPrNumber: tasks.conflictRetryPrNumber, conflictRetryHeadSha: tasks.conflictRetryHeadSha, subjectHeadSha: tasks.subjectHeadSha, dependsOn: tasks.dependsOn, deliveryId: tasks.deliveryId, deliveryRole: tasks.deliveryRole })
+        .select({ kind: tasks.kind, pathManifest: tasks.pathManifest, status: tasks.status, outputRequirement: tasks.outputRequirement, missionId: tasks.missionId, scheduleId: tasks.scheduleId, mode: tasks.mode, category: tasks.category, context: tasks.context, creationSource: tasks.creationSource, outputSchema: tasks.outputSchema, title: tasks.title, description: tasks.description, taskClass: tasks.taskClass, backend: tasks.backend, roleSlug: tasks.roleSlug, reviewerRetryPrNumber: tasks.reviewerRetryPrNumber, reviewerRetryHeadSha: tasks.reviewerRetryHeadSha, ciRetryPrNumber: tasks.ciRetryPrNumber, ciRetryHeadSha: tasks.ciRetryHeadSha, parentTaskId: tasks.parentTaskId, conflictRetryPrNumber: tasks.conflictRetryPrNumber, conflictRetryHeadSha: tasks.conflictRetryHeadSha, subjectHeadSha: tasks.subjectHeadSha, dependsOn: tasks.dependsOn, deliveryId: tasks.deliveryId, deliveryRole: tasks.deliveryRole })
         .from(tasks)
         .where(eq(tasks.id, worker.taskId))
         .limit(1)
@@ -5458,11 +5460,34 @@ async function patchWorker(
   // `Fixing` on the PR comment; close it here, or the comment keeps a spinner
   // on a task that is no longer running. A later red CI result appends its own
   // entry after this one. Only on the transition into a terminal status.
+  //
+  // A review or CI fix that completed with the PR head where it started pushed
+  // nothing: it is recorded as no change, spends its fix, and the next fix is
+  // queued or a person is asked (lib/fix-no-change.ts). Its row says "made no
+  // change", never "finished · waiting for checks".
   if (isTerminalStatus && worker.taskId && terminalTaskRow[0] && !isTerminalWorkerStatus(worker.status)) {
-    await announceFixEnded(
-      { id: worker.taskId, workspaceId: worker.workspaceId, ...terminalTaskRow[0] },
-      taskCancelledUnderSession ? 'cancelled' : status === 'completed' ? 'completed' : 'failed',
-    );
+    const fixTask = { id: worker.taskId, workspaceId: worker.workspaceId, ...terminalTaskRow[0] };
+    const noChange = status === 'completed' && !taskCancelledUnderSession
+      ? await handleFixNoChange({
+          task: fixTask,
+          localHeadSha: lastCommitSha ?? worker.lastCommitSha ?? null,
+          summary: typeof body.summary === 'string' ? body.summary : null,
+        }, fixNoChangeDeps(FIX_NO_CHANGE_HOOKS)).catch((err) => {
+          console.error(`[fix-no-change] check failed for worker ${id}:`, err);
+          return null;
+        })
+      : null;
+    if (!isNoChange(noChange)) {
+      await announceFixEnded(
+        fixTask,
+        taskCancelledUnderSession ? 'cancelled' : status === 'completed' ? 'completed' : 'failed',
+        {
+          error: typeof updates.error === 'string' ? updates.error : worker.error,
+          // Same reading as the silent-start check: a number is the reported total, anything else adds one.
+          turns: typeof updates.turns === 'number' ? updates.turns : (worker.turns ?? 0) + (updates.turns !== undefined ? 1 : 0),
+        },
+      );
+    }
   }
 
   // Mission cost-budget gate: check whether the mission's cumulative spend has

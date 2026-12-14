@@ -1,6 +1,6 @@
 {
   "name": "@buildd/core",
-  "version": "0.414.4",
+  "version": "0.415.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -282,7 +282,10 @@
     "./knowledge-store/entity-resolver": "./knowledge-store/entity-resolver.ts",
     "./knowledge-store/types": "./knowledge-store/types.ts",
     "./knowledge-store/embedding-config": "./knowledge-store/embedding-config.ts",
+    "./knowledge-store/embedding-status": "./knowledge-store/embedding-status.ts",
+    "./knowledge-store/embedding-prices": "./knowledge-store/embedding-prices.ts",
     "./knowledge-store/ingest-filter": "./knowledge-store/ingest-filter.ts",
+    "./knowledge-store/ingest-recovery": "./knowledge-store/ingest-recovery.ts",
     "./knowledge-store/entity-catalog": "./knowledge-store/entity-catalog.ts",
     "./knowledge-store/pr-diff-chunker": "./knowledge-store/pr-diff-chunker.ts",
     "./knowledge-store/full-ingest": "./knowledge-store/full-ingest.ts",

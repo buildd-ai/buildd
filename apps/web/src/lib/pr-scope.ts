@@ -50,10 +50,16 @@ export function evaluatePrScope(commits: ScopeCommit[], claimedAt: Date | null):
 
 const LISTED = 8;
 
-export function scopeRefusalMessage(foreign: ScopeCommit[], base: string, head: string): string {
+/**
+ * `stackedNote` (lib/pr-stacked.ts `stackedRefusalNote`) names the open PR the
+ * foreign commits belong to, when the branch was cut from that PR's head: the
+ * precise finding, instead of a bare "predates the claim".
+ */
+export function scopeRefusalMessage(foreign: ScopeCommit[], base: string, head: string, stackedNote = ''): string {
   const listed = foreign.slice(0, LISTED).map((c) => `  ${c.sha.slice(0, 7)} ${c.message}`.trimEnd()).join('\n');
   const more = foreign.length > LISTED ? `\n  ...and ${foreign.length - LISTED} more` : '';
   return `PR not opened: '${head}' carries ${foreign.length} commit${foreign.length === 1 ? '' : 's'} that predate this task's claim, so the PR into '${base}' would include work that is not this task's:\n${listed}${more}\n`
+    + (stackedNote ? `${stackedNote}\n` : '')
     + `Fix it one of two ways: start a fresh branch from origin/${base}, apply this task's commits there and open the PR from it; or move those commits off '${head}' (rebase them out) and push. `
     + `If including them is intended, a person can pass scopeOverride with a reason; it is recorded.`;
 }

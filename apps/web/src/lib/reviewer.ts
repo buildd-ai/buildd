@@ -15,6 +15,7 @@ import { tasks, workers, artifacts, taskSubjectReports, workspaces, workspaceSki
 import { copyReviewConfigOf } from '@buildd/shared';
 import { changedCopyStrings, renderCopyReviewSection, DEFAULT_COPY_INSTRUCTIONS } from './copy-review';
 // The verdict handler reaches the copy gate through this module (one review-module entry point).
+import { detectStackedPrs, stackedReviewerSection, type StackedOn } from './pr-stacked';
 export { applyCopyReviewGate, parseCopyFindings } from './copy-review';
 import { eq, and, inArray, desc } from 'drizzle-orm';
 import { extractSubjectAnchor } from '@buildd/core/subject-anchor-extractor';
@@ -1369,6 +1370,12 @@ interface BuildContextParams {
    * pre-spec-conformance one — see `renderSpecConformanceGuidance`.
    */
   specSource?: SpecSourceRef | null;
+  /**
+   * Other open PRs whose commits this head also carries (lib/pr-stacked.ts),
+   * when the caller already detected them. Detected here when omitted; an empty
+   * answer leaves the prompt byte-identical to the pre-detection one.
+   */
+  stacked?: StackedOn[];
 }
 
 /** Doctrine + section for judging the PR's lede. Empty when the PR has none. */
@@ -1869,6 +1876,14 @@ async function buildReviewerContextWithMeta(
       if (baseRef === undefined) baseRef = null;
     }
   }
+  // Stacked on another open PR: its commits are that PR's scope, never scope
+  // creep of this one. Rendered ahead of the file list, which includes them.
+  const stacked = params.stacked ?? await detectStackedPrs({
+    installationId: params.installationId, repoFullName, prNumber, headSha, headRef: null,
+  });
+  const stackedSection = stackedReviewerSection(stacked, baseRef ?? null);
+  if (stackedSection) diffSummary = diffSummary ? `${stackedSection}\n\n${diffSummary}` : stackedSection;
+
   const diffRecipe = renderDiffRecipe({
     baseRef: baseRef ?? null,
     headSha,

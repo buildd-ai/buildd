@@ -744,12 +744,21 @@ mock.module('@/lib/pr-scope-reconcile-trigger', () => ({ schedulePrScopeReconcil
 
 // The PR activity comment's "fix ended" write — its own module has its own
 // tests (lib/pr-activity-fix-claimed.test.ts); here we only check it is called.
-const mockAnnounceFixEnded = mock(async (_task: any, _outcome: string) => undefined);
+const mockAnnounceFixEnded = mock(async (_task: any, _outcome: string, _run?: { error?: string | null; turns?: number | null }) => undefined);
 mock.module('@/lib/pr-activity-fix-claimed', () => ({
   announceFixEnded: mockAnnounceFixEnded,
   announceFixClaimed: mock(async () => undefined),
   fixAttemptOf: () => null,
 }));
+
+// A fix that completed with the PR head where it started (lib/fix-no-change.ts,
+// tested there): here only that the route asks, and then writes no "finished" row.
+const mockHandleFixNoChange = mock(async (_p: any, _deps: any): Promise<any> => ({ kind: 'not_fix' }));
+mock.module('@/lib/fix-no-change', () => ({
+  handleFixNoChange: mockHandleFixNoChange,
+  isNoChange: (o: any) => !!o && (o.kind === 'recorded' || o.kind === 'requeued' || o.kind === 'escalated'),
+}));
+mock.module('@/lib/fix-no-change-deps', () => ({ fixNoChangeDeps: () => ({}) }));
 
 // The workflow kernel seam (lib/workflow/seam.ts) has its own real-Postgres
 // suite (apps/web/tests/db/workflow-seam.test.ts). Here: that the route calls
@@ -3720,7 +3729,36 @@ describe('PATCH /api/workers/[id]', () => {
         workspace: { name: 'W', teamId: 'team-1' },
       });
     }
-    beforeEach(() => mockAnnounceFixEnded.mockClear());
+    beforeEach(() => {
+      mockAnnounceFixEnded.mockClear();
+      mockHandleFixNoChange.mockClear();
+      mockHandleFixNoChange.mockResolvedValue({ kind: 'not_fix' });
+    });
+
+    it('a completed fix that made no change is handed to the no-change path, never "finished"', async () => {
+      withFixAttempt();
+      mockHandleFixNoChange.mockResolvedValue({ kind: 'requeued', nextTaskId: 'fix-2' });
+      workerUpdateReturns([{ id: 'worker-1', status: 'completed', accountId: 'account-1', workspaceId: 'ws-1' }]);
+      const res = await PATCH(createMockRequest({
+        method: 'PATCH', headers: { Authorization: 'Bearer bld_test' },
+        body: { status: 'completed', summary: 'Salvaged the prior commit.', summarySource: 'agent', lastCommitSha: 'abc1234' },
+      }), { params: mockParams });
+      expect(res.status).toBe(200);
+      expect(mockHandleFixNoChange).toHaveBeenCalledTimes(1);
+      const [p] = mockHandleFixNoChange.mock.calls[0] as [any, any];
+      expect(p).toMatchObject({ task: { id: 'fix-1', workspaceId: 'ws-1' }, localHeadSha: 'abc1234', summary: 'Salvaged the prior commit.' });
+      expect(mockAnnounceFixEnded).not.toHaveBeenCalled();
+    });
+
+    it('a failed fix attempt is not checked for no change', async () => {
+      withFixAttempt();
+      workerUpdateReturns([{ id: 'worker-1', status: 'failed', accountId: 'account-1', workspaceId: 'ws-1' }]);
+      await PATCH(createMockRequest({
+        method: 'PATCH', headers: { Authorization: 'Bearer bld_test' },
+        body: { status: 'failed', error: 'tests still red' },
+      }), { params: mockParams });
+      expect(mockHandleFixNoChange).not.toHaveBeenCalled();
+    });
 
     it('a completed fix attempt closes its Fixing entry', async () => {
       withFixAttempt();
@@ -3745,6 +3783,9 @@ describe('PATCH /api/workers/[id]', () => {
       }), { params: mockParams });
       expect(mockAnnounceFixEnded).toHaveBeenCalledTimes(1);
       expect((mockAnnounceFixEnded.mock.calls[0] as [any, string])[1]).toBe('failed');
+      // The worker's error goes along, so the PR comment can say why it failed.
+      const run = (mockAnnounceFixEnded.mock.calls[0] as unknown as [any, string, { error?: string | null }])[2];
+      expect(run?.error).toContain('tests still red');
     });
 
     it('a progress update does not close it', async () => {

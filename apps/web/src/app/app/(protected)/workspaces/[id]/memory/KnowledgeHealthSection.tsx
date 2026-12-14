@@ -5,6 +5,7 @@ import Link from 'next/link';
 import Section from '@/components/ui/Section';
 import { TonePill } from '@/components/ui/StatePill';
 import type { StateTone } from '@/components/ui/states';
+import type { KnowledgeEmbeddingStatus, KnowledgeVoyageBudget } from '@buildd/shared';
 
 interface CorpusStat {
   corpus: string;
@@ -21,6 +22,8 @@ interface LastIngestJob {
   finishedAt: string | null;
   createdAt: string | null;
   error: string | null;
+  /** A lost diff job the reclaim sweep will recover by itself, or gave up on. */
+  recovery?: 'pending' | 'exhausted' | null;
 }
 
 interface KnowledgeHealth {
@@ -35,10 +38,22 @@ interface KnowledgeHealth {
   freshness: 'fresh' | 'stale' | 'no-index';
 }
 
-interface VoyageBudget {
-  state: 'ok' | 'near' | 'over';
-  message: string | null;
-}
+type VoyageBudget = Pick<KnowledgeVoyageBudget, 'state' | 'message'> & { applies?: boolean };
+
+const EMBEDDING_PROVIDER_LABEL: Record<KnowledgeEmbeddingStatus['provider'], string> = {
+  voyage: 'Voyage',
+  openrouter: 'OpenRouter',
+  openai: 'OpenAI',
+  litellm: 'LiteLLM gateway',
+  local_runner: 'Local runner',
+  openai_compat: 'Custom endpoint',
+};
+
+const REEMBED_LABEL: Record<string, string> = {
+  pending: 'Re-embed pending',
+  running: 'Re-embedding',
+  failed: 'Re-embed failed',
+};
 
 /** The per-workspace knowledge ingest switch, beside the health. */
 interface IngestSwitch {
@@ -53,6 +68,17 @@ interface Props {
 /** A job closed because indexing was off reads as skipped, not as a failure. */
 function isSkippedJob(job: LastIngestJob): boolean {
   return job.status === 'error' && job.error === 'ingest_disabled';
+}
+
+/** A lost diff job that a full ingest will recover without anyone acting. */
+function isPendingRecovery(job: LastIngestJob): boolean {
+  return job.recovery === 'pending';
+}
+
+function jobStatusLabel(job: LastIngestJob): string {
+  if (isSkippedJob(job)) return 'skipped';
+  if (isPendingRecovery(job)) return 'pending recovery';
+  return job.status;
 }
 
 const FRESHNESS_META: Record<
@@ -98,6 +124,7 @@ export default function KnowledgeHealthSection({ workspaceId }: Props) {
   const [health, setHealth] = useState<KnowledgeHealth | null>(null);
   const [budget, setBudget] = useState<VoyageBudget | null>(null);
   const [ingest, setIngest] = useState<IngestSwitch | null>(null);
+  const [embedding, setEmbedding] = useState<KnowledgeEmbeddingStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -113,6 +140,7 @@ export default function KnowledgeHealthSection({ workspaceId }: Props) {
         setHealth(data.health);
         setBudget(data.voyageBudget ?? null);
         setIngest(data.ingest ?? null);
+        setEmbedding(data.embedding ?? null);
       })
       .catch((e) => {
         if (!cancelled) setError(e instanceof Error ? e.message : 'Could not load. Try again.');
@@ -172,7 +200,21 @@ export default function KnowledgeHealthSection({ workspaceId }: Props) {
             fresh && <p className="text-sm text-text-secondary">{fresh.blurb}</p>
           )}
 
-          {budget?.message && (
+          {embedding && (
+            <div data-testid="knowledge-embedding" className="space-y-1 text-sm text-text-secondary">
+              <p className="break-words">
+                Embeddings: <span className="text-text-primary">{EMBEDDING_PROVIDER_LABEL[embedding.provider] ?? embedding.provider}</span>
+                {embedding.model && <> · <span className="font-mono text-xs">{embedding.model}</span></>}
+                {embedding.dimensions && <> · {embedding.dimensions} dims</>}
+                {embedding.reembed && embedding.reembed.state !== 'current' && (
+                  <> · <span className={embedding.reembed.state === 'failed' ? 'text-status-error' : ''}>{REEMBED_LABEL[embedding.reembed.state]}</span></>
+                )}
+              </p>
+              {embedding.unavailable && <p className="text-status-error">{embedding.unavailable}</p>}
+            </div>
+          )}
+
+          {budget?.message && budget.applies !== false && (
             <p
               data-testid="voyage-budget-notice"
               className={`text-sm ${budget.state === 'over' ? 'text-status-error' : 'text-text-secondary'}`}
@@ -231,12 +273,13 @@ export default function KnowledgeHealthSection({ workspaceId }: Props) {
                       className={
                         job.status === 'done'
                           ? 'text-status-success'
-                          : job.status === 'error' && !isSkippedJob(job)
+                          : job.status === 'error' && !isSkippedJob(job) && !isPendingRecovery(job)
                             ? 'text-status-error'
                             : 'text-text-muted'
                       }
+                      title={isPendingRecovery(job) ? 'This merge was not indexed. A full ingest is queued automatically.' : undefined}
                     >
-                      {isSkippedJob(job) ? 'skipped' : job.status}
+                      {jobStatusLabel(job)}
                     </span>
                     <span className="text-text-muted">({job.scope})</span>
                     <span className="text-text-muted">

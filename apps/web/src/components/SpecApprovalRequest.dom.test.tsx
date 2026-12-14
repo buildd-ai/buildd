@@ -425,6 +425,13 @@ describe('SpecApprovalRequest: the explanation and its check', () => {
     expect([...extra.querySelectorAll('[data-testid="spec-explain-extra-item"]')].map((e) => e.getAttribute('data-key'))).toEqual(['R-9']);
   });
 
+  it('with no explanation, the author\'s change note leads instead of "gave no explanation"', () => {
+    act(() => root.render(<SpecApprovalRequest specId={SPEC} token="tok" view={viewWith(null)} />));
+    expect(q('spec-explain-summary')!.textContent).toBe('Totals.');
+    expect(q('spec-explain-note-source')!.textContent).toContain('the author\'s change note');
+    expect(container.textContent).not.toContain('gave no explanation');
+  });
+
   it('AC-16: with no explanation every change is not explained, and Approve enables once each is opened', async () => {
     act(() => root.render(<SpecApprovalRequest specId={SPEC} token="tok" view={viewWith(null, { other: true })} />));
     expect(q('spec-explain-coverage')!.textContent).toBe('No explanation: 0 of 5 changes explained');
