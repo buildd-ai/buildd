@@ -65,7 +65,7 @@ describe('grantWorkspaceRefusal', () => {
   });
 
   const many = [
-    choice(A, 'audio-inbox', 'acme/audio-inbox'),
+    choice(A, 'notes-app', 'acme/notes-app'),
     choice(B, 'web', 'acme/web'),
     choice(C, 'web', 'other/web', 't2'),
   ];
@@ -76,7 +76,7 @@ describe('grantWorkspaceRefusal', () => {
     const body = refuse('recall', { query: 'x' });
     expect(Object.keys(body.choices[0])).toEqual(['name', 'ref', 'repo', 'team', 'workspaceId']);
     // A unique name is its own ref; a shared one falls back to owner/repo.
-    expect(body.choices.map((c: { ref: string }) => c.ref)).toEqual(['audio-inbox', 'acme/web', 'other/web']);
+    expect(body.choices.map((c: { ref: string }) => c.ref)).toEqual(['notes-app', 'acme/web', 'other/web']);
     for (const c of body.choices) {
       expect(resolveGrantWorkspaceRef(many, c.ref)).toMatchObject({ kind: 'ok', workspace: { workspaceId: c.workspaceId } });
     }
@@ -87,49 +87,49 @@ describe('grantWorkspaceRefusal', () => {
     expect(body.error).toBe('workspace_required');
     expect(body.message).toContain('top-level workspaceId argument of recall');
     expect(body.message).not.toContain('in params');
-    expect(body.example).toBe('recall {"query":"CI flake","workspaceId":"audio-inbox"}');
+    expect(body.example).toBe('recall {"query":"CI flake","workspaceId":"notes-app"}');
     const example = JSON.parse(body.example.slice('recall '.length));
     expect(resolveGrantWorkspaceRef(many, example.workspaceId).kind).toBe('ok');
   });
 
   it('learn: the example is a complete learn call', () => {
     const example = JSON.parse(refuse('learn', { type: 'gotcha', title: 't', content: 'c' }).example.slice('learn '.length));
-    expect(example).toMatchObject({ type: 'gotcha', workspaceId: 'audio-inbox' });
+    expect(example).toMatchObject({ type: 'gotcha', workspaceId: 'notes-app' });
     expect(example.title && example.content).toBeTruthy();
   });
 
   it('group tools: workspaceId goes inside params, and the call\'s other params are not echoed', () => {
     const body = refuse('buildd_tasks', { action: 'list_tasks', params: { status: 'secret-ish' } });
     expect(body.message).toContain('params.workspaceId of buildd_tasks');
-    expect(body.example).toStartWith('buildd_tasks {"action":"list_tasks","params":{"workspaceId":"audio-inbox"');
+    expect(body.example).toStartWith('buildd_tasks {"action":"list_tasks","params":{"workspaceId":"notes-app"');
     expect(body.example).not.toContain('secret-ish');
   });
 
   it('did you mean: a string argument that names a workspace up to spacing and case', () => {
-    expect(refuse('recall', { query: 'audio inbox' }).didYouMean).toEqual(['audio-inbox']);
-    expect(refuse('recall', { query: 'gotchas in Audio_Inbox recordings' }).didYouMean).toEqual(['audio-inbox']);
-    expect(refuse('recall', { query: 'audio-inbx' }).didYouMean).toEqual(['audio-inbox']);
+    expect(refuse('recall', { query: 'notes app' }).didYouMean).toEqual(['notes-app']);
+    expect(refuse('recall', { query: 'gotchas in Notes_App recordings' }).didYouMean).toEqual(['notes-app']);
+    expect(refuse('recall', { query: 'notes-ap' }).didYouMean).toEqual(['notes-app']);
     // The example then uses the suggestion.
-    expect(refuse('recall', { query: 'audio inbox' }).example).toContain('"workspaceId":"audio-inbox"');
+    expect(refuse('recall', { query: 'notes app' }).example).toContain('"workspaceId":"notes-app"');
     expect(refuse('recall', { query: 'unrelated text' }).didYouMean).toBeUndefined();
   });
 
   it('did you mean on a not_granted reference suggests granted names only, never the reference', () => {
-    const r = resolveGrantWorkspaceRef(many, 'audio inbox');
+    const r = resolveGrantWorkspaceRef(many, 'notes app');
     if (r.kind === 'ok') throw new Error('expected a refusal');
-    const text = grantWorkspaceRefusal(r, { tool: 'recall', args: { query: 'q', workspaceId: 'audio inbox' } }).content[0].text;
+    const text = grantWorkspaceRefusal(r, { tool: 'recall', args: { query: 'q', workspaceId: 'notes app' } }).content[0].text;
     const body = JSON.parse(text);
     expect(body.error).toBe('workspace_not_granted');
-    expect(body.didYouMean).toEqual(['audio-inbox']);
-    expect(text).not.toContain('audio inbox');
+    expect(body.didYouMean).toEqual(['notes-app']);
+    expect(text).not.toContain('notes app');
   });
 });
 
 describe('workspaceId forms on recall / learn (account-level connection)', () => {
   // callWorkspaceRef reads the flat workspaceId of recall / learn, and the
   // route resolves it with resolveGrantWorkspaceRef among granted choices.
-  const granted = [choice(A, 'audio-inbox', 'acme/audio-inbox'), choice(C, 'api', 'acme/api')];
-  for (const [form, ref] of [['name', 'audio-inbox'], ['owner/repo', 'acme/audio-inbox'], ['UUID', A]] as const) {
+  const granted = [choice(A, 'notes-app', 'acme/notes-app'), choice(C, 'api', 'acme/api')];
+  for (const [form, ref] of [['name', 'notes-app'], ['owner/repo', 'acme/notes-app'], ['UUID', A]] as const) {
     it(`a ${form} resolves`, () => {
       for (const tool of ['recall', 'learn']) {
         const args = { query: 'q', workspaceId: ref };
@@ -149,9 +149,9 @@ describe('workspaceId forms on recall / learn (account-level connection)', () =>
 });
 
 describe('refNamesWorkspace (a connection bound to one workspace)', () => {
-  const ws = { id: A, name: 'audio-inbox', repo: 'https://github.com/Acme/Audio-Inbox' };
+  const ws = { id: A, name: 'notes-app', repo: 'https://github.com/Acme/Notes-App' };
   it('accepts the bound workspace by name, owner/repo or UUID', () => {
-    for (const ref of ['audio-inbox', 'Audio-Inbox', 'acme/audio-inbox', A, A.toUpperCase()]) expect({ ref, ok: refNamesWorkspace(ref, ws) }).toEqual({ ref, ok: true });
+    for (const ref of ['notes-app', 'Notes-App', 'acme/notes-app', A, A.toUpperCase()]) expect({ ref, ok: refNamesWorkspace(ref, ws) }).toEqual({ ref, ok: true });
   });
   it('refuses any other workspace', () => {
     for (const ref of ['web', 'acme/web', B]) expect({ ref, ok: refNamesWorkspace(ref, ws) }).toEqual({ ref, ok: false });

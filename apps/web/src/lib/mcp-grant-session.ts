@@ -81,7 +81,7 @@ function callStrings(args: Record<string, unknown> | undefined): string[] {
 /**
  * The granted workspaces a call's own words probably meant: a string argument
  * that is a workspace's name or repo name up to spacing and case ('audio
- * inbox' → audio-inbox), within two edits of one, or that mentions one as a
+ * inbox' → notes-app), within two edits of one, or that mentions one as a
  * whole word. Only granted names are ever returned, never the caller's text.
  */
 export function suggestWorkspaces(args: Record<string, unknown> | undefined, choices: GrantWorkspaceChoice[]): GrantWorkspaceChoice[] {

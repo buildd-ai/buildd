@@ -987,7 +987,7 @@ export function parseCorpora(input: unknown): { error: string } | null {
  */
 export const WORKSPACE_ID_ARG = {
   type: "string" as const,
-  description: "Workspace name, owner/repo, or UUID, e.g. 'audio-inbox'. Required on multi-workspace connections.",
+  description: "Workspace name, owner/repo, or UUID, e.g. 'notes-app'. Required on multi-workspace connections.",
 };
 
 export const recallToolDefinition = {

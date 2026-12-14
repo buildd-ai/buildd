@@ -720,7 +720,7 @@ describe('recall — scope validation', () => {
       const prop = (def.inputSchema.properties as Record<string, { type?: string; description?: string }>).workspaceId;
       expect({ tool: def.name, prop }).toEqual({
         tool: def.name,
-        prop: { type: 'string', description: "Workspace name, owner/repo, or UUID, e.g. 'audio-inbox'. Required on multi-workspace connections." },
+        prop: { type: 'string', description: "Workspace name, owner/repo, or UUID, e.g. 'notes-app'. Required on multi-workspace connections." },
       });
       expect(((def.inputSchema as { required?: string[] }).required ?? []).includes('workspaceId')).toBe(false);
     }
