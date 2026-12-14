@@ -1,10 +1,38 @@
 # Claude Agent SDK Ecosystem Research
 
-**Last updated**: 2026-12-07
-**Previous scan**: 2026-11-30
-**Current SDK version in Buildd**: `^0.3.336` (apps/runner, bun.lock resolves 0.3.336; npm latest 0.3.337, 1 behind). Not declared in packages/core.
+**Last updated**: 2026-12-14
+**Previous scan**: 2026-12-07
+**Current SDK version in Buildd**: `^0.3.341` (apps/runner, bun.lock resolves 0.3.341; npm `latest` 0.3.346, `next` 0.3.347, 5 behind). Not declared in packages/core.
 
 > **Note**: For SDK feature details and integration status, see [sdk-reference/](sdk-reference/).
+
+---
+
+## Dec 14 scan (Dec 8 – Dec 14)
+
+TypeScript SDK 0.3.338–0.3.347 (npm `latest` 0.3.346, Dec 11; `next` 0.3.347, Dec 14). Source: SDK CHANGELOG + npm publish times. Community repos not re-scanned. Buildd pin ^0.3.341 (lock 0.3.341): the Dec 7 bump recommendation was applied, now 5 patches behind.
+
+| Version | Change |
+|---------|--------|
+| 0.3.346 | `sandbox.allowNewRepositories`; Read tool `part`/`notText` output fields; prompt streams and `streamInput()` now throw `TypeError` on control messages (ends the `query()`); `sandbox` option: inline `settings` `filesystem.disabled` ignored when `credentials.files` listed; `supportedCommands()`/`slash_commands` reordered; fixes: `context: fork` skills at maxTurns, MCP `tools/list_changed` without declared capability, `sessionStore` resume after login expiry, `SpareProcess.claim()` busy |
+| 0.3.345 | `settingsDelivery: 'initialize'` (needs Claude Code 2.1.327+); leaving it unset is **deprecated** (future default `'initialize'`, older CLIs need `'argv'`); `/testing` alpha entry with `runSessionStoreConformance`; `model`/`context_window` on `BaseHookInput`; passing `assistant`/`compact_boundary` into a prompt stream/`streamInput()` deprecated; tool calls after `AskUserQuestion` in same reply get skipped result; `setModel()` race fix |
+| 0.3.341 | `customHeadersHelper` setting; Linux/WSL sandbox-cannot-start warning; one invalid `agents` entry no longer drops all agents; `plugin_errors` in init also lists missing managed plugins |
+| 0.3.340 | `lockedEffortLevel` setting; `acceptEdits` no longer covers `mv` (goes to `canUseTool`); **deprecation: peer `@modelcontextprotocol/sdk` (v1) replaced by `@modelcontextprotocol/server ^2.3.0` in a 0.3.x release 7+ days later** (possible from ~Dec 15); `createSdkMcpServer().instance` becomes v2 type |
+| 0.3.339 | `askWhenAutoModeCannotCheck` option; partial streamed text kept as assistant message with `aborted: true` |
+| 0.3.338, 0.3.342-344 | parity-only |
+
+### Verified against code
+- `apps/runner/src/own-branch-rewrite-tool.ts:88` uses `createSdkMcpServer`/`tool()`. Arguments are unchanged by the v2 peer swap, but `@modelcontextprotocol/sdk` is not declared in apps/runner/package.json (only apps/web has it), so the runner gets it only via the SDK peer.
+- `workers.ts:5091` runs `permissionMode: 'acceptEdits'` for non-bypass sessions: after 0.3.340, `mv` goes to `canUseTool`. Check the runner's handling does not hang a headless session.
+- `claude-backend.ts:84` already documents the streamInput/stdin-close behaviour; no control messages or `assistant`/`compact_boundary` are sent into the stream as far as grep shows.
+- No `settingsDelivery` use in runner: deprecation warning only.
+
+### Recommendations
+1. Bump to ^0.3.346 (low-medium), separately from the v2-peer release; read that changelog first and declare the MCP package explicitly in apps/runner if anything imports it. Medium.
+2. Verify `acceptEdits` + `mv` under canUseTool in headless sessions. Medium.
+3. Set `settingsDelivery: 'initialize'` once the bundled CLI is confirmed >= 2.1.327. Low.
+4. Use `runSessionStoreConformance` if the runner gains a SessionStore adapter. Low.
+5. Carried open items from Dec 7 remain open.
 
 ---
 
