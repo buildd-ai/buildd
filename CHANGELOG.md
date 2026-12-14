@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Reviews: a closed PR's pending review status settles instead of reading "Review in progress"; reviewers filed outside the delivery are cancelled when a kernel-owned PR closes (#6294)
+
 ## [0.414.1] - 2026-12-03
 
 ### Fixed
