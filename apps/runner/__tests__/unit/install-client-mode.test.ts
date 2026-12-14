@@ -57,7 +57,8 @@ function importGraph(entries: string[]): { files: string[]; external: string[] }
 const covered = (file: string) => clientSparse.some(p => (p.endsWith('/') ? file.startsWith(p) : file === p));
 
 // launcher-commands.ts backs `buildd status`, `buildd logout` and `buildd init`, which the client help lists.
-const ENTRIES = ['apps/runner/src/login.ts', 'apps/runner/src/agent-plugin-install.ts', 'apps/runner/src/launcher-commands.ts'];
+// workspace-cli.ts backs `buildd workspace`, which the client help lists too.
+const ENTRIES = ['apps/runner/src/login.ts', 'apps/runner/src/agent-plugin-install.ts', 'apps/runner/src/launcher-commands.ts', 'apps/runner/src/workspace-cli.ts'];
 
 describe('install.sh --client file set', () => {
   test('the client sparse block exists and is small', () => {

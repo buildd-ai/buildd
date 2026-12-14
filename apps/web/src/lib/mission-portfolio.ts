@@ -101,9 +101,9 @@ export type PortfolioStatusFilter = 'all' | MissionSectionKey;
 export const PORTFOLIO_STATUS_FILTERS: ReadonlyArray<{ key: PortfolioStatusFilter; label: string; short?: string; title: string }> = [
   { key: 'all', label: 'All', title: 'Every open mission' },
   { key: 'needs', label: 'Waiting on you', short: 'Waiting', title: 'A decision only a person can make' },
-  { key: 'motion', label: 'In progress', title: 'buildd is building, checking, fixing or merging it' },
-  { key: 'waiting', label: 'Not started', title: 'Waiting for capacity, earlier work, a start or a plan' },
-  { key: 'landed', label: 'Checks pending', title: 'Every task is done. A goal criterion hasn’t passed.' },
+  { key: 'motion', label: 'In progress', short: 'Active', title: 'buildd is building, checking, fixing or merging it' },
+  { key: 'waiting', label: 'Not started', short: 'Queued', title: 'Waiting for capacity, earlier work, a start or a plan' },
+  { key: 'landed', label: 'Checks pending', short: 'Checks', title: 'Every task is done. A goal criterion hasn’t passed.' },
 ];
 
 const MATCH: Record<PortfolioStatusFilter, (r: PortfolioRow) => boolean> = {

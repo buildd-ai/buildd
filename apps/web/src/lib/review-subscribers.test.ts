@@ -20,6 +20,9 @@ mock.module('@/lib/pr-supersession-detect', () => ({ detectPrSupersession: mockD
 const mockKernelDeliveryForPr = mock(async (_ws: string, _repo: string, _pr: number): Promise<string | null> => null);
 mock.module('@/lib/workflow/authority', () => ({ kernelDeliveryForPr: mockKernelDeliveryForPr }));
 
+const mockSettleClosed = mock(async (_p: unknown) => 'settled' as string);
+mock.module('@/modules', () => ({ settleClosedPrHead: mockSettleClosed }));
+
 mock.module('next/server', () => ({ after: (fn: () => unknown) => { void fn(); } }));
 mock.module('@buildd/core/db', () => ({ db: { insert: () => ({ values: () => ({ onConflictDoNothing: async () => {} }) }) } }));
 mock.module('@buildd/core/db/schema', () => ({ missionNotes: {}, reviewFeedback: {} }));
@@ -30,6 +33,12 @@ mock.module('@/lib/gate-ledger', () => ({ fireGateEvent: () => {}, GATE_SLUGS: {
 mock.module('@/lib/dead-pr-shutdown', () => ({ shutdownDeadBuilddPrs: async () => {} }));
 mock.module('@/lib/review-feedback', () => ({
   reviewRowFromEvent: () => null, commentRowFromEvent: () => null, withOwner: (r: unknown) => r,
+}));
+
+const mockSurface = mock(async (_input: any, _deps: any) => ({ outcome: 'no_match', goodSha: null, cancelledTaskIds: [] }));
+mock.module('@/lib/pr-activity-branch-matches-base', () => ({
+  surfaceBranchMatchesBase: mockSurface,
+  defaultBranchMatchesBaseDeps: (p: unknown) => ({ __deps: p }),
 }));
 
 import { reviewSubscribers } from './review-subscribers';
@@ -54,19 +63,22 @@ describe('supersession-reconcile-on-close', () => {
     mockKernelDeliveryForPr.mockResolvedValue(null);
   });
 
-  it.each([false, true])('a kernel-owned PR (merged=%p) is the kernel\'s: the legacy reconciler does not run', async (merged) => {
+  it.each([false, true])('a kernel-owned PR (merged=%p): the reconciler sees only tasks bound to no delivery', async (merged) => {
     mockKernelDeliveryForPr.mockResolvedValue('delivery-1');
 
     await run(closedEvent({ merged }));
 
     expect(mockKernelDeliveryForPr).toHaveBeenCalledWith('ws1', 'owner/repo', 42);
-    expect(mockReconcile).not.toHaveBeenCalled();
+    expect(mockReconcile).toHaveBeenCalledTimes(1);
+    expect(mockReconcile.mock.calls[0]![0]).toMatchObject({ kind: merged ? 'merged' : 'closed', prNumber: 42, originalTaskId: 't1' });
+    expect((mockReconcile.mock.calls[0] as unknown[])[1]).toEqual({ unboundOnly: true });
   });
 
-  it('a legacy PR keeps the reconciler', async () => {
+  it('a legacy PR keeps the full reconciler', async () => {
     await run(closedEvent());
 
     expect(mockReconcile).toHaveBeenCalledTimes(1);
+    expect((mockReconcile.mock.calls[0] as unknown[])[1]).toBeUndefined();
     expect(mockReconcile.mock.calls[0]![0]).toMatchObject({ kind: 'closed', workspaceId: 'ws1', prNumber: 42, originalTaskId: 't1' });
   });
 
@@ -120,5 +132,57 @@ describe('supersession-rescan-on-merge', () => {
     await run(closedEvent({ merged: true, mergeIsNew: false }));
     await settle();
     expect(mockRescan).not.toHaveBeenCalled();
+  });
+});
+
+describe('a branch that now matches its base', () => {
+  beforeEach(() => mockSurface.mockClear());
+
+  it('on an unmerged close: checks it as closed, before the close reconcile cancels its queued work', async () => {
+    const labels = reviewSubscribers.map((x) => x.label);
+    expect(labels.indexOf('branch-matches-base-on-close')).toBeLessThan(labels.indexOf('supersession-reconcile-on-close'));
+    await byLabel('branch-matches-base-on-close')(closedEvent({ headRef: 'buildd/abc-fix', baseRef: 'dev', baseSha: 'h1', commits: 0 }));
+    expect(mockSurface).toHaveBeenCalledTimes(1);
+    const [input, deps] = mockSurface.mock.calls[0] as any[];
+    expect(input).toMatchObject({ repoFullName: 'owner/repo', prNumber: 42, branch: 'buildd/abc-fix', headSha: 'h1', baseSha: 'h1', baseRef: 'dev', commits: 0, before: null, closed: true, workspaceId: 'ws1', ownerTaskId: 't1' });
+    expect(deps.__deps).toMatchObject({ installationId: 123, repoFullName: 'owner/repo', prNumber: 42 });
+  });
+
+  it('never on a merge, nor without the head branch', async () => {
+    await byLabel('branch-matches-base-on-close')(closedEvent({ merged: true, headRef: 'b' }));
+    await byLabel('branch-matches-base-on-close')(closedEvent({ headRef: null }));
+    expect(mockSurface).not.toHaveBeenCalled();
+  });
+
+  it('on a push: hands the push\'s before sha over', async () => {
+    await byLabel('branch-matches-base-on-push')({
+      installationId: 5, repoFullName: 'owner/repo',
+      pr: { number: 7, headSha: 'b'.repeat(40), htmlUrl: 'u', baseRef: 'dev', body: null, draft: false, headRef: 'buildd/x', baseSha: 'b'.repeat(40), commits: 0, before: 'a'.repeat(40) },
+      worker: { id: 'w1', workspaceId: 'ws1', taskId: 't1', branch: 'buildd/x' },
+    });
+    expect((mockSurface.mock.calls[0] as any[])[0]).toMatchObject({ prNumber: 7, before: 'a'.repeat(40), closed: false, commits: 0 });
+  });
+});
+
+describe('review-status-on-close', () => {
+  const run = byLabel('review-status-on-close');
+
+  beforeEach(() => mockSettleClosed.mockClear());
+
+  it.each([false, true])('settles the closed head\'s pending review status (merged=%p)', async (merged) => {
+    await run({ repoFullName: 'owner/repo', prNumber: 42, merged, installationId: 123, workspaceId: null });
+
+    expect(mockSettleClosed).toHaveBeenCalledWith({ installationId: 123, repoFullName: 'owner/repo', prNumber: 42 });
+  });
+
+  it('a GitHub failure is logged, never thrown into the close chain', async () => {
+    mockSettleClosed.mockImplementationOnce(async () => { throw new Error('403 statuses'); });
+    await expect(run({ repoFullName: 'owner/repo', prNumber: 42, merged: true, installationId: 123, workspaceId: null })).resolves.toBeUndefined();
+  });
+
+  it('does nothing without an installation to write with', async () => {
+    await run({ repoFullName: 'owner/repo', prNumber: 42, merged: true, installationId: null, workspaceId: null });
+
+    expect(mockSettleClosed).not.toHaveBeenCalled();
   });
 });

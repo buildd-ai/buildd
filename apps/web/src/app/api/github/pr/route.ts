@@ -30,6 +30,7 @@ import { agentRunMayActOnPr, authorizeWorkerPrCapability } from '@/lib/agent-cap
 import { ownershipApplies, verifyPrOwnership, type PrOwnershipVerdict, type InteractiveHeadHolder } from '@/lib/agent-capabilities/pr-ownership';
 import { INTERACTIVE_RUNNER } from '@/lib/interactive-session';
 import { evaluatePrScope, scopeCommitsFrom, scopeRefusalMessage } from '@/lib/pr-scope';
+import { detectStackedPrs, stackCommitsFrom, stackedRefusalNote } from '@/lib/pr-stacked';
 import { repoProtectedBranches } from '@/lib/agent-capabilities/github';
 import { recordCapabilityDecision } from '@/lib/agent-capabilities/audit';
 import { getTeamWorkspaceIds, verifyAccountWorkspaceAccess, verifyWorkspaceAccess } from '@/lib/team-access';
@@ -290,8 +291,9 @@ async function scopeGuard(p: {
   const times = [worker.startedAt, worker.createdAt].flatMap(t => (t ? [new Date(t)] : [])).filter(d => !Number.isNaN(d.getTime()));
   const claimedAt = times.length ? new Date(Math.min(...times.map(d => d.getTime()))) : null;
   let verdict: ReturnType<typeof evaluatePrScope>;
+  let compare: unknown;
   try {
-    const compare = await githubApi(p.installationId, `/repos/${p.repoFullName}/compare/${encodeURIComponent(baseRef)}...${encodeURIComponent(head)}`);
+    compare = await githubApi(p.installationId, `/repos/${p.repoFullName}/compare/${encodeURIComponent(baseRef)}...${encodeURIComponent(head)}`);
     verdict = evaluatePrScope(scopeCommitsFrom(compare), claimedAt);
   } catch {
     return null;
@@ -319,8 +321,17 @@ async function scopeGuard(p: {
     workspaceId: worker.workspaceId, missionId: worker.task?.missionId ?? null, taskId: worker.taskId, workerId: worker.id,
     callerOrigin: 'worker', detail: { foreignCommits: verdict.foreign.length },
   });
+  // Refusing: say whose commits they are when another open PR carries them
+  // (the branch was cut from that PR's head). Reuses the compare's commits;
+  // at most three more reads, and only on this refusal path.
+  const compareCommits = stackCommitsFrom(compare);
+  const headSha = compareCommits[compareCommits.length - 1]?.sha;
+  const stacked = headSha
+    ? await detectStackedPrs({ installationId: p.installationId, repoFullName: p.repoFullName, prNumber: null, headSha, headRef: head, commits: compareCommits, api: githubApi })
+    : [];
   return NextResponse.json({
-    error: scopeRefusalMessage(verdict.foreign, baseRef, head),
+    error: scopeRefusalMessage(verdict.foreign, baseRef, head, stackedRefusalNote(stacked, verdict.foreign, baseRef)),
+    ...(stacked.length ? { stackedOn: stacked.map(s => ({ number: s.number, commits: s.shared })) } : {}),
     code: 'scope_foreign_commits',
     foreignCommits: verdict.foreign.map(c => ({ sha: c.sha, message: c.message, authoredAt: c.authoredAt })),
   }, { status: 400 });

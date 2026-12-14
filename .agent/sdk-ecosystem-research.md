@@ -1,10 +1,35 @@
 # Claude Agent SDK Ecosystem Research
 
-**Last updated**: 2026-11-30
-**Previous scan**: 2026-11-23
-**Current SDK version in Buildd**: `^0.3.332` (apps/runner, bun.lock resolves 0.3.332 = npm latest; no lag). Not declared in packages/core.
+**Last updated**: 2026-12-07
+**Previous scan**: 2026-11-30
+**Current SDK version in Buildd**: `^0.3.336` (apps/runner, bun.lock resolves 0.3.336; npm latest 0.3.337, 1 behind). Not declared in packages/core.
 
 > **Note**: For SDK feature details and integration status, see [sdk-reference/](sdk-reference/).
+
+---
+
+## Dec 7 scan (Dec 1 – Dec 7)
+
+TypeScript SDK 0.3.333–0.3.337 (npm latest 0.3.337, Dec 4). Source: SDK CHANGELOG + npm publish times. Community repos not re-scanned. Buildd pin ^0.3.336 (lock 0.3.336), one patch behind.
+
+| Version | Change |
+|---------|--------|
+| 0.3.337 | **Auto mode: a run with an action it could not check now ends `is_error: true` and throws** (opt out `CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1`); `auto_mode_unchecked` in `permission_denials`; failed `rewindFiles()` error no longer prefixed "Failed to rewind: "; `task_notification` `reason: "unfinished_at_resume"` + `task_type`; `api-request-route` transcript entries |
+| 0.3.336 | `config` in `PermissionDecisionClassification`; `query()` now throws with error text for background-agent failure after failed turn; Remote Control upload retry fix |
+| 0.3.335 | `Interrupt` hook event; `utilization_precise` in `get_usage`; Agent tool `tool_use_result.content` no longer lists subagent tools; Read PDF results come from `tool_result`, not `file.outputDir` |
+| 0.3.334 | `duration_ms` on shell `task_notification`; new startup_failure_reasons (`consumer_terms_*`, `resume_target_not_found`); `SYSTEM_PROMPT_DYNAMIC_BOUNDARY` cache fix on non-first-party providers; auto-compact default near 400K on 1M models (`autoCompactWindow` under `modelSettings` to keep 1M); in-process MCP request-id collision fix |
+| 0.3.333 | **Breaking**: `mcpServersDelivery` default `'initialize'` (Claude Code < 2.1.326 needs `'argv'`); `description` on `tool_progress`; `getSubagentMessages()` parallel-tool fix |
+
+### Verified against code
+- No `mcpServersDelivery` use in apps/runner/src; runner uses the bundled CLI, so the 0.3.333 default is not a concern.
+- `rewindFiles()` at apps/runner/src/recovery.ts:140: the error message format changed in 0.3.337; check nothing matches on the "Failed to rewind:" prefix.
+- claude-backend.ts:161 reads `permission_denials` by tool name; `auto_mode_unchecked` entries will appear there, and a throwing run is possible if auto mode is used.
+
+### Recommendations
+1. Bump to ^0.3.337 (low risk). 
+2. If auto mode is used by runner sessions, handle the new is_error/throw for unchecked actions or set the opt-out env var deliberately. Medium.
+3. Surface `duration_ms`/`description` from task_notification/tool_progress in the dashboard. Low.
+4. Carried open items from Nov 16/23/30 remain open.
 
 ---
 

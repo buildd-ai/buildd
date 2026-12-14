@@ -146,6 +146,8 @@ export const REVIEW_STATUS_TERMS = {
   repairingCi: 'CI fix in progress',
   repairingConflict: 'Conflict fix in progress',
   repairingMigration: 'Migration fix in progress',
+  /** The PR closed (merged or not) before any review of its head finished (open-pr-status.ts `closedHeadStatus`). */
+  closed: 'Review closed',
 } as const;
 
 const T = REVIEW_STATUS_TERMS;
@@ -185,7 +187,8 @@ function plainCode(code: string | null | undefined, fallback: string): string {
  * an approved head waits on CI, `failure` with the blocker otherwise (an open finding, a verdict
  * against it, a person's decision). Null when there is nothing
  * to publish on (no PR or head, or the delivery is over: a merged or closed
- * PR's head keeps the last status it was given).
+ * PR's head keeps the last status it was given, unless that status is still
+ * pending, which the host settles at the close with `closedHeadStatus`).
  *
  * Each description leads with one of `REVIEW_STATUS_TERMS` (R-43): "Review in
  * progress", "Changes requested", "Unresolved review finding: <finding>"

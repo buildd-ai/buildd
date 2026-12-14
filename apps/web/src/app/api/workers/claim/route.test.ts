@@ -121,6 +121,13 @@ mock.module('@/lib/provider-wall-fallback', () => ({
   teamWallCover: async (teamId: string) => (await (mockResolveTeamWallFallback as any)({ teamId, workspaceId: null })).use,
 }));
 
+// Today's real spend for an `api` account, read for the daily cost gate and
+// the router's budget pressure. 0 unless a test sets it.
+const mockAccountDaySpend = mock(async (_accountId: string) => 0);
+mock.module('@/lib/account-day-spend', () => ({
+  getAccountRealDaySpendUsd: (...a: any[]) => (mockAccountDaySpend as any)(...a),
+}));
+
 mock.module('@buildd/core/db', () => ({
   db: {
     query: {
@@ -571,6 +578,8 @@ function createMockRequest(options: {
 describe('POST /api/workers/claim', () => {
   beforeEach(() => {
     mockAuthenticateApiKey.mockReset();
+    mockAccountDaySpend.mockReset();
+    mockAccountDaySpend.mockImplementation(async () => 0);
     mockGetAccountWorkspacePermissions.mockReset();
     mockWorkersFindMany.mockReset();
     mockWorkspacesFindMany.mockReset();
@@ -887,6 +896,8 @@ describe('POST /api/workers/claim', () => {
     expect(data.code).not.toBe('max_concurrent_workers');
   });
 
+  // Regression: the gate read accounts.totalCost, which nothing writes, so it
+  // never tripped. Today's spend is summed from the account's real workers.
   it('returns 429 when daily cost limit exceeded for API auth type', async () => {
     mockAuthenticateApiKey.mockResolvedValue({
       id: 'account-1',
@@ -894,8 +905,9 @@ describe('POST /api/workers/claim', () => {
       type: 'user',
       authType: 'api',
       maxCostPerDay: '10.00',
-      totalCost: '15.00',
+      totalCost: '0',
     });
+    mockAccountDaySpend.mockImplementation(async () => 15);
 
     // No active workers (cleanupStaleWorkers is mocked)
     mockWorkersFindMany.mockResolvedValueOnce([]);
@@ -911,6 +923,30 @@ describe('POST /api/workers/claim', () => {
     expect(data.error).toBe('Daily cost limit exceeded');
     expect(data.code).toBe('daily_cost_limit');
     expect(data.detail).toContain('$15.00 of its $10.00 daily limit');
+    expect(mockAccountDaySpend).toHaveBeenCalledTimes(1);
+    expect(mockAccountDaySpend.mock.calls[0][0]).toBe('account-1');
+  });
+
+  it('does not refuse an API account under its daily limit, whatever totalCost holds', async () => {
+    mockAuthenticateApiKey.mockResolvedValue({
+      id: 'account-1', maxConcurrentWorkers: 5, type: 'user', authType: 'api',
+      maxCostPerDay: '10.00', totalCost: '999',
+    });
+    mockAccountDaySpend.mockImplementation(async () => 4);
+    mockWorkersFindMany.mockResolvedValueOnce([]);
+    const res = await POST(createMockRequest({ headers: { Authorization: 'Bearer bld_test' }, body: { runner: 'test-runner' } }));
+    const data = await res.json();
+    expect(data.code).not.toBe('daily_cost_limit');
+  });
+
+  it('reads no day spend for an API account without a daily limit, or an oauth account', async () => {
+    mockAuthenticateApiKey.mockResolvedValue({ id: 'account-1', maxConcurrentWorkers: 5, type: 'user', authType: 'api', maxCostPerDay: null, totalCost: '0' });
+    mockWorkersFindMany.mockResolvedValueOnce([]);
+    await POST(createMockRequest({ headers: { Authorization: 'Bearer bld_test' }, body: { runner: 'test-runner' } }));
+    mockAuthenticateApiKey.mockResolvedValue({ id: 'account-1', maxConcurrentWorkers: 5, type: 'user', authType: 'oauth', maxCostPerDay: '10.00', totalCost: '0' });
+    mockWorkersFindMany.mockResolvedValueOnce([]);
+    await POST(createMockRequest({ headers: { Authorization: 'Bearer bld_test' }, body: { runner: 'test-runner' } }));
+    expect(mockAccountDaySpend).not.toHaveBeenCalled();
   });
 
   it('returns 429 when max concurrent sessions reached for OAuth auth type', async () => {
@@ -5274,8 +5310,9 @@ describe('POST /api/workers/claim', () => {
         type: 'user',
         authType: 'api',
         maxCostPerDay: '100',
-        totalCost: '75', // 75% budget pressure
+        totalCost: '0', // 75% budget pressure
       });
+      mockAccountDaySpend.mockImplementation(async () => 75);
       mockWorkersFindMany.mockResolvedValueOnce([]);
       mockWorkspacesFindMany.mockResolvedValue([{ id: 'ws-1' }]);
       mockAccountWorkspacesFindMany.mockResolvedValue([]);
@@ -5308,17 +5345,11 @@ describe('POST /api/workers/claim', () => {
         type: 'user',
         authType: 'api',
         maxCostPerDay: '100',
-        totalCost: '50', // daily-cost hard limit not hit yet (50% < 100%)…
+        totalCost: '0',
       });
-      // …but the *router* input uses this ratio. Force 96% by tweaking cost.
-      mockAuthenticateApiKey.mockResolvedValue({
-        id: 'account-1',
-        maxConcurrentWorkers: 3,
-        type: 'user',
-        authType: 'api',
-        maxCostPerDay: '100',
-        totalCost: '96', // 96% → paused for priority 0
-      });
+      // Daily-cost hard limit not hit yet (96% < 100%), but the router input
+      // uses this ratio: 96% → paused for priority 0.
+      mockAccountDaySpend.mockImplementation(async () => 96);
       mockWorkersFindMany.mockResolvedValueOnce([]);
       mockWorkspacesFindMany.mockResolvedValue([{ id: 'ws-1' }]);
       mockAccountWorkspacesFindMany.mockResolvedValue([]);
@@ -5353,8 +5384,9 @@ describe('POST /api/workers/claim', () => {
         type: 'user',
         authType: 'api',
         maxCostPerDay: '100',
-        totalCost: '92', // would normally downshift, but override wins
+        totalCost: '0', // would normally downshift, but override wins
       });
+      mockAccountDaySpend.mockImplementation(async () => 92);
       mockWorkersFindMany.mockResolvedValueOnce([]);
       mockWorkspacesFindMany.mockResolvedValue([{ id: 'ws-1' }]);
       mockAccountWorkspacesFindMany.mockResolvedValue([]);
@@ -5386,7 +5418,7 @@ describe('POST /api/workers/claim', () => {
     // runner can read it. A requeue keeps that context. The next claim must
     // not mistake its own earlier output for a user pin — otherwise routing
     // inputs (tier, complexity, registry) can never change the model again.
-    async function claimOnce(taskRow: Record<string, unknown>) {
+    async function claimOnce(taskRow: Record<string, unknown>, account: Record<string, unknown> = {}) {
       mockAuthenticateApiKey.mockResolvedValue({
         id: 'account-1',
         maxConcurrentWorkers: 3,
@@ -5394,6 +5426,7 @@ describe('POST /api/workers/claim', () => {
         authType: 'api',
         maxCostPerDay: '100',
         totalCost: '5',
+        ...account,
       });
       mockWorkersFindMany.mockResolvedValueOnce([]);
       mockWorkspacesFindMany.mockResolvedValue([{ id: 'ws-1' }]);
@@ -5438,6 +5471,30 @@ describe('POST /api/workers/claim', () => {
       await claimOnce({ workspace: { id: 'ws-1', gitConfig: { claimPlanner: 'record' }, teamId: 'team-1' }, tier: 'premium' });
       expect(tierLookups.length).toBeGreaterThan(0);
       for (const args of tierLookups) expect(args[3]).toBe('agent');
+    });
+
+    // Billing (claim-billing.ts, model-policy spec "buildd on the policy"):
+    // a seat runner resolves against the subscription chain, an api-key
+    // runner exactly as before.
+    it('an api-key runner resolves its tier with api billing, unchanged', async () => {
+      tierLookups.length = 0;
+      const payload = await claimOnce({ workspace: { id: 'ws-1', gitConfig: { claimPlanner: 'record' }, teamId: 'team-1' }, tier: 'premium' });
+      expect(tierLookups.length).toBeGreaterThan(0);
+      for (const args of tierLookups) expect(args[5]).toEqual({ billing: 'api', backend: 'claude' });
+      expect(payload.predictedModel).toBe(TIER_DEFAULTS.premium.model);
+      expect(payload.context.resolvedTier.policy.billing).toBeUndefined();
+    });
+
+    it('a subscription runner on its own Claude login resolves with subscription billing', async () => {
+      tierLookups.length = 0;
+      const payload = await claimOnce(
+        { workspace: { id: 'ws-1', gitConfig: { claimPlanner: 'record' }, teamId: 'team-1' }, tier: 'premium' },
+        { authType: 'oauth', maxCostPerDay: null },
+      );
+      expect(tierLookups.length).toBeGreaterThan(0);
+      for (const args of tierLookups) expect(args[5]).toEqual({ billing: 'subscription', backend: 'claude' });
+      expect(payload.context.resolvedTier.policy).toMatchObject({ billing: 'subscription', version: 'bundled-subscription' });
+      expect(payload.context.resolvedTier.policy.fallbacks?.[0]?.provider).toBe('openai-codex');
     });
 
     it('a requeued task re-routes when its complexity changes (no team registry)', async () => {

@@ -16,7 +16,7 @@ import {
   parseOutcomeReport, parsePolicyRequest, resolveModelPolicy, validateModelPolicy,
   type ModelPolicy, type PolicyDecision,
 } from '@buildd/ai-kit/policy';
-import { authenticate, parseTokenRing } from './auth';
+import { authenticate, configNote, CONSUMER_TOKEN_KEY, tokenRing } from './auth';
 
 /**
  * Everything the Worker is configured with. Deliberately no provider key and
@@ -24,12 +24,16 @@ import { authenticate, parseTokenRing } from './auth';
  * `handler.test.ts` pins this list.
  */
 export interface Env {
-  /** Secret. `id:token[,id:token]` policy tokens. Empty or malformed → every /v1 route answers 503. */
+  /** Secret. `id:token[,id:token]` policy tokens. Malformed → the ring is void (fail closed). */
   POLICY_TOKENS?: string;
+  /** Secrets, one per consumer: `POLICY_TOKEN_<ID>` = a bare policy token (auth.ts). No token anywhere → every /v1 route answers 503. */
+  [consumerToken: `POLICY_TOKEN_${string}`]: string | undefined;
   /** The policy document, JSON. Missing or invalid → /v1/resolve answers 503 and clients use their own fallback. */
   MODEL_POLICY?: string;
 }
 export const ENV_KEYS = ['POLICY_TOKENS', 'MODEL_POLICY'] as const satisfies readonly (keyof Env)[];
+/** Env names beyond ENV_KEYS: the per-consumer policy tokens, and nothing else. */
+export const ENV_KEY_PATTERNS = [CONSUMER_TOKEN_KEY] as const;
 
 export interface Deps {
   planId(): string;
@@ -77,8 +81,12 @@ export async function handle(req: Request, env: Env, deps: Deps = defaultDeps): 
   if (pathname !== '/v1/resolve' && pathname !== '/v1/outcomes') return fail(404, 'not_found');
   if (req.method !== 'POST') return fail(405, 'method_not_allowed');
 
-  const ring = parseTokenRing(env.POLICY_TOKENS);
-  if (ring.length === 0) return fail(503, 'not_configured', 'POLICY_TOKENS is empty or malformed');
+  const state = tokenRing(env as Env & Record<string, unknown>);
+  // A bad ring edit must not pass for a consumer-side token problem: say so, content-free.
+  const note = configNote(state);
+  if (note) deps.log(note);
+  const ring = state.tokens;
+  if (ring.length === 0) return fail(503, 'not_configured', 'no policy token: POLICY_TOKENS is empty or malformed and no POLICY_TOKEN_<ID> is set');
   const caller = await authenticate(req.headers.get('authorization'), ring);
   if (!caller) return fail(401, 'unauthorized');
 
@@ -101,6 +109,7 @@ export async function handle(req: Request, env: Env, deps: Deps = defaultDeps): 
       event: 'policy.resolve', tokenId: caller.id, planId, surface: decision.surface, tier: decision.tier,
       app: r.value.app ?? null, workspaceId: r.value.workspaceId ?? null, provider: decision.provider,
       model: decision.model, source: decision.source, policyVersion: decision.policyVersion,
+      billing: decision.billing ?? 'api', fallbacks: decision.fallbacks?.length ?? 0,
       experiment: decision.experiment ? { key: decision.experiment.key, mode: decision.experiment.mode, arm: decision.experiment.arm } : null,
     });
     return json(decision);

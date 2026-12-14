@@ -132,7 +132,7 @@ export default function SpecApprovalRequest({ specId, token, view, showTitle = t
         {view.replaces ? `Revision ${view.revision} replaces revision ${view.replaces}.` : 'Nothing is approved yet.'}
       </Lede>
       {coverage ? (
-        <SpecExplanationCheck explanation={view.explanation} coverage={coverage} sectionWords={view.sectionWords} opened={opened} onToggle={toggleOpen} onReveal={unopened > 0 ? revealNext : undefined} />
+        <SpecExplanationCheck explanation={view.explanation} changeNote={view.changes?.summary ?? null} coverage={coverage} sectionWords={view.sectionWords} opened={opened} onToggle={toggleOpen} onReveal={unopened > 0 ? revealNext : undefined} />
       ) : null}
       {view.changes ? (
         <section aria-label="Every change" className="flex flex-col gap-2 border-t border-border-default pt-4">

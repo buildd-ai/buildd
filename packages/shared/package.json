@@ -1,6 +1,6 @@
 {
   "name": "@buildd/shared",
-  "version": "0.414.2",
+  "version": "0.415.0",
   "private": true,
   "type": "module",
   "exports": {

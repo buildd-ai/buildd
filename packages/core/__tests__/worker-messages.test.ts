@@ -108,6 +108,18 @@ describe('buildEnqueueContextSql', () => {
     expect(params.some(p => typeof p === 'string' && p.includes('"m1"'))).toBe(true);
   });
 
+  it('stamps the sending task\'s title inside the same statement, so labels can name it', () => {
+    const { sql, params } = render(buildEnqueueContextSql(msg('m1')));
+    expect(sql).toContain('fromTaskTitle');
+    expect(sql).toMatch(/SELECT sender\.title FROM "tasks" AS sender/);
+    expect(params).toContain(SENDER);
+  });
+
+  it('keeps a title the producer already set', () => {
+    const { sql } = render(buildEnqueueContextSql({ ...msg('m1'), fromTaskTitle: 'Known' }));
+    expect(sql).not.toContain('sender.title');
+  });
+
   it('caps by position so only the newest WORKER_MESSAGE_CAP survive', () => {
     const { sql, params } = render(buildEnqueueContextSql(msg('m1')));
     expect(sql).toContain('jsonb_array_length');

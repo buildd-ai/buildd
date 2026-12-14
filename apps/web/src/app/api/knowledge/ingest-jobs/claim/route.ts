@@ -121,6 +121,7 @@ function reclaimReport(reclaim: Awaited<ReturnType<typeof reclaimStaleIngestJobs
     ...(reclaim.requeued.length > 0 ? { reclaimed: reclaim.requeued } : {}),
     ...(reclaim.parked.length > 0 ? { parked: reclaim.parked } : {}),
     ...(reclaim.escalated.length > 0 ? { escalated: reclaim.escalated } : {}),
+    ...(reclaim.recovered.length > 0 ? { recovered: reclaim.recovered } : {}),
     ...(reclaim.stalled.length > 0 ? { stalled: reclaim.stalled } : {}),
   };
 }

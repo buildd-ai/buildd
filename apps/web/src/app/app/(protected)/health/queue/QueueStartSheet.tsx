@@ -12,7 +12,7 @@ import { CoordinationRefusal, seenDeclared } from '@/app/app/(protected)/mission
  * task page offers. It reads the task's canonical reasons (GET /waiting),
  * shows them in the shared confirmation (Skips, Still enforced), and confirms
  * through `/start` with the digest. A Limit is a Force start; a Dependency is
- * Start anyway (spec 36df686b): the agent assesses, the edge stays. What the
+ * Start anyway (spec 36df686b): it starts now, the edge stays. What the
  * server accepted is said as requested, never as running, until a runner
  * claims it.
  */

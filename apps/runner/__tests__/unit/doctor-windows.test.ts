@@ -24,8 +24,13 @@ const { removeWorktreeDir, defaultRunnerLogPath, tailLines } = require('../../sr
 
 const scratch = mkdtempSync(join(tmpdir(), 'doctor-win-'));
 afterAll(() => {
-  rmSync(scratch, { recursive: true, force: true });
-  rmSync(doctorHome, { recursive: true, force: true });
+  // Teardown is best-effort: on Windows a git process that just exited can
+  // still hold a handle on the scratch repo, and rmSync then throws EBUSY,
+  // failing a file whose tests all passed. Retry, then leave it to the OS.
+  for (const dir of [scratch, doctorHome]) {
+    try { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
+    catch { /* temp dir; the OS reaps it */ }
+  }
   if (injectedHome === undefined) delete process.env.BUILDD_HOME;
   else process.env.BUILDD_HOME = injectedHome;
 });

@@ -8,7 +8,7 @@ domain: knowledge
 surfaces: [apps/web/src/app/api/knowledge/ingest-jobs/claim/route.ts, apps/web/src/lib/knowledge-ingest.ts, apps/web/src/lib/knowledge-full-ingest-fallback.ts, apps/web/src/lib/knowledge-ingest-switch.ts]
 related: [voyage-spend-guard, knowledge-store-retrieval, webhook-dataflow, external-cron-triggers, living-specs]
 keywords: [knowledge_ingest_jobs, ingest-jobs/claim, sweep, skippedUnchanged, escalated, KNOWLEDGE_INGEST_JOBS, knowledge:ingest, file_hash, knowledge_ingest, knowledgeIngest, ingest_disabled, purgeKnowledge, knowledge_code_ingest, knowledgeCodeIngest, codeIngest]
-verified_by: [apps/web/src/lib/knowledge-ingest.test.ts, apps/web/src/app/api/knowledge/ingest-jobs/claim/route.test.ts, apps/web/src/app/api/knowledge/ingest-jobs/[id]/files/route.test.ts, apps/web/src/app/api/knowledge/ingest-jobs/[id]/complete/route.test.ts, packages/core/__tests__/knowledge-full-ingest.test.ts, apps/runner/__tests__/unit/knowledge-ingest-poller.test.ts, apps/web/src/lib/knowledge-full-ingest-fallback.test.ts, apps/web/src/app/api/cron/knowledge-ingest-fallback/route.test.ts, apps/web/src/lib/knowledge-ingest-stalls.test.ts, apps/web/src/lib/knowledge-ingest-switch.test.ts, apps/web/src/lib/knowledge-ingest-batch.test.ts, apps/web/src/app/api/knowledge/ingest-jobs/route.test.ts, apps/web/src/app/api/workspaces/route.test.ts, apps/web/src/app/api/workspaces/[id]/route.test.ts, packages/core/__tests__/voyage-embedder-batching.test.ts]
+verified_by: [apps/web/src/lib/knowledge-ingest.test.ts, apps/web/src/lib/knowledge-ingest-lease.test.ts, apps/web/src/app/api/knowledge/ingest-jobs/claim/route.test.ts, apps/web/src/app/api/knowledge/ingest-jobs/[id]/files/route.test.ts, apps/web/src/app/api/knowledge/ingest-jobs/[id]/complete/route.test.ts, packages/core/__tests__/knowledge-full-ingest.test.ts, apps/runner/__tests__/unit/knowledge-ingest-poller.test.ts, apps/web/src/lib/knowledge-full-ingest-fallback.test.ts, apps/web/src/app/api/cron/knowledge-ingest-fallback/route.test.ts, apps/web/src/lib/knowledge-ingest-stalls.test.ts, apps/web/src/lib/knowledge-ingest-switch.test.ts, apps/web/src/lib/knowledge-ingest-batch.test.ts, apps/web/src/app/api/knowledge/ingest-jobs/route.test.ts, apps/web/src/app/api/workspaces/route.test.ts, apps/web/src/app/api/workspaces/[id]/route.test.ts, packages/core/__tests__/voyage-embedder-batching.test.ts]
 supersedes: []
 # Structural conformance only; passing does not certify every prose invariant.
 assertions:
@@ -485,7 +485,15 @@ Unguarded claims and known defects. Nothing below is asserted as holding.
    `apps/web/src/lib/knowledge-ingest-lease.test.ts`.
 4. **Fixed: a lost `diff` job was never retried.** `QUEUED_DIFF_STALL_MS`
    marks a queued diff job as lost, and `recoverBlockedDiffJob` frees the
-   `(workspace, sha, scope)` slot so a redelivery can run it again.
+   `(workspace, sha, scope)` slot so a redelivery can run it again. Without a
+   redelivery the parked row no longer waits forever: the park-time full
+   recovery insert silently yields to a full job already holding the repo's
+   slot, so `sweepParkedLostDiffs` (same reclaim pass) re-enqueues a full job
+   at HEAD after `PARKED_RECOVERY_WAIT_MS`, deduped against a queued/running
+   full job (or one done since), capped at `MAX_PARKED_RECOVERY_ATTEMPTS`.
+   Knowledge health marks the row `recovery: 'pending'` until then
+   (`packages/core/knowledge-store/ingest-recovery.ts`). Guarded by
+   `apps/web/src/lib/knowledge-ingest-lease.test.ts`.
 5. **Open: the legacy direct-DB script soft-skips a broken credential and exits 0.**
    `packages/core/scripts/ingest-knowledge.ts` prints a warning and
    `process.exit(0)` when `DATABASE_URL` is unset *or* unparseable. That is how a
