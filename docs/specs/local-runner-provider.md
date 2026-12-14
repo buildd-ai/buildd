@@ -1,6 +1,6 @@
 ---
 title: Local Runner Provider
-status: draft
+status: active
 owner: max
 last_verified: 2026-11-14
 summary: A team MUST be able to serve embeddings and chat from one of its own runners' Ollama through a runner-polled relay with no secret, no mixed vector spaces and never a paid fallback.
@@ -8,7 +8,23 @@ domain: runners
 surfaces: [apps/web/src/app/api/workers/heartbeat/route.ts, packages/core/knowledge-store/embedding-config.ts, apps/web/src/lib/chat/models.ts, apps/runner/src/local-model-endpoint.ts]
 related: [pluggable-knowledge-store, runner-heartbeat, settings-models, knowledge-ingest-pipeline, voyage-spend-guard, provider-failover]
 keywords: [local_runner, ollama, relay, relay queue, model_relay_jobs, local_runner_unavailable, embedding dimensions, vector(768), vector(1536), per-namespace dimension, knowledge_namespaces, re-embed, lexical-only, local models, 11434, tunnel, funnel]
-verified_by: []
+verified_by: [packages/core/__tests__/model-relay-jobs.test.ts]
+assertions:
+  - id: "relay-job-enqueue"
+    type: "symbol"
+    name: "enqueueRelayJob"
+    path: "packages/core/model-relay/jobs.ts"
+  - id: "relay-jobs-table"
+    type: "symbol"
+    name: "modelRelayJobs"
+    path: "packages/core/db/schema.ts"
+  - id: "local-runner-unavailable-error"
+    type: "symbol"
+    name: "LocalRunnerUnavailableError"
+    path: "apps/web/src/lib/chat/local-runner-model.ts"
+  - id: "relay-jobs-tests"
+    type: "test_file"
+    path: "packages/core/__tests__/model-relay-jobs.test.ts"
 supersedes: []
 ---
 # Local Runner Provider
@@ -23,12 +39,10 @@ lexical-only, chat to a typed refusal) instead of spending on a paid provider.
 
 ## Status and authority
 
-This spec is `draft`: nothing in it is built. Every backticked symbol that
-resolves names code that exists today and is cited as the thing this design
-extends; names that do not resolve are proposals the task breakdown in
-section 10 fixes (SPEC-FORMAT rule 7 makes those warnings on a draft). It
-becomes `active` when the Phase 1-3 guards in section 9 exist and are named
-in `verified_by`.
+This spec is `active`: the relay queue (`enqueueRelayJob`, `modelRelayJobs`),
+the typed refusal (`LocalRunnerUnavailableError`) and the runner-side endpoint
+exist and are guarded by `verified_by`. Backticked names that do not resolve
+are proposals the task breakdown in section 10 still fixes.
 
 Where this spec and `pluggable-knowledge-store` disagree, this spec wins on
 two points only: E-6 ("the column is a fixed `vector(1024)`") is amended by
