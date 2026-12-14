@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- OAuth: authorization responses carry the RFC 9207 `iss` parameter (#6297)
+- Claim: a seat runner's tier resolves with subscription billing (#6293)
+
 ### Fixed
 
 - Reviews: a closed PR's pending review status settles instead of reading "Review in progress"; reviewers filed outside the delivery are cancelled when a kernel-owned PR closes (#6294)
