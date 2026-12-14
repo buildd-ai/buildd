@@ -8700,7 +8700,7 @@ describe('PATCH /api/workers/[id]', () => {
   // 5-hour wall hit, tasks failed and retried into the same wall, each failure
   // pushed with no cause, and reviews turned into "a person has to decide".
   describe('a usage wall is a wait, not a failure', () => {
-    function setupWall(opts: { taskContext?: Record<string, unknown>; backend?: string; missionId?: string | null; category?: string } = {}) {
+    function setupWall(opts: { taskContext?: Record<string, unknown>; backend?: string; missionId?: string | null; category?: string; taskStatus?: string } = {}) {
       mockAuthenticateApiKey.mockReset();
       mockWorkersFindFirst.mockReset();
       mockTasksFindFirst.mockReset();
@@ -8724,7 +8724,7 @@ describe('PATCH /api/workers/[id]', () => {
       });
       mockTasksFindFirst.mockResolvedValue({
         id: 'task-1', context: opts.taskContext ?? {}, workspaceId: 'ws-1', backend: opts.backend ?? 'claude',
-        missionId: opts.missionId ?? null, status: 'in_progress', outputRequirement: 'none',
+        missionId: opts.missionId ?? null, status: opts.taskStatus ?? 'in_progress', outputRequirement: 'none',
         ...(opts.category ? { category: opts.category } : {}),
         title: 'Some task', workspace: { teamId: 'team-1', name: 'acme' },
       });
@@ -8880,6 +8880,15 @@ describe('PATCH /api/workers/[id]', () => {
       // Not a dropped verdict, not an escalation, not a failed review round.
       expect(mockEscalateReviewContractFailure).not.toHaveBeenCalled();
       expect(mockWorkflowAttemptEnded).not.toHaveBeenCalled();
+    });
+
+    it('a reviewer cancelled meanwhile (its PR merged) writes no pending review status on the closed head', async () => {
+      const reviewerCtx = {
+        reviewerFor: 'original-task-1', prNumber: 42, headSha: 'abc123', repoFullName: 'org/repo', installationId: 5000,
+      };
+      setupWall({ category: 'review', missionId: 'mission-1', taskStatus: 'cancelled', taskContext: { ...reviewerCtx, backendPinned: true } });
+      await report({ status: 'completed', summary: "You've hit your 5-hour limit · resets 4pm (UTC)", summarySource: 'fallback' });
+      expect(mockPublishReviewBudgetWait).not.toHaveBeenCalled();
     });
 
     it("the task's own per-session dollar cap still fails that task", async () => {

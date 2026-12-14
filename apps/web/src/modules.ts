@@ -256,6 +256,17 @@ export async function republishPrHeads(
 }
 
 /**
+ * Settle a closed PR head's `Buildd / Review approval` when it still reads pending
+ * (lib/workflow/open-pr-status.ts `settleClosedPrHead`), for the reviews module's
+ * `pr.close_delivered` subscriber. Lazy, like republishPrHeads.
+ */
+export async function settleClosedPrHead(
+  ...args: Parameters<typeof import('@/lib/workflow/open-pr-status').settleClosedPrHead>
+): ReturnType<typeof import('@/lib/workflow/open-pr-status').settleClosedPrHead> {
+  return (await import('@/lib/workflow/open-pr-status')).settleClosedPrHead(...args);
+}
+
+/**
  * The reviews module's auto-review of a PR buildd did not open (lib/auto-review-unowned.ts), for the
  * GitHub PR webhook: when the workspace opts in (`mergePolicy.autoReviewUnowned`), a foreign PR asks
  * for buildd's review through the `request_pr_review` door. Lazy, like republishPrHeads.
