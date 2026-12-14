@@ -261,6 +261,24 @@ describe('resolveTierEntry — platform default', () => {
     expect(mockFindMany).not.toHaveBeenCalled();
   });
 
+  it('a Claude seat claim keeps an anthropic platform default; a Codex seat claim and the catalog go to the chain', async () => {
+    mockFindMany.mockResolvedValue([]);
+    mockPlatformDefaults = new Map([['premium', platformRow('premium', 'claude-opus-5')]]);
+    mockGetCachedOpenRouterCatalog.mockReturnValue(Promise.resolve([
+      catalogEntry({ id: 'claude-opus-5-5', created: 1_790_000_000, input: 4 }),
+    ]));
+    const claude = await resolveTierEntry('premium', TEAM_A, null, 'agent', null, { billing: 'subscription' });
+    expect(claude).toMatchObject({ model: 'claude-opus-5', source: 'platform' });
+    expect(claude.policy).toMatchObject({ billing: 'subscription', version: 'buildd-platform' });
+    const codex = await resolveTierEntry('premium', TEAM_A, null, 'agent', null, { billing: 'subscription', backend: 'codex' });
+    expect(codex).toMatchObject({ provider: 'openai-codex', source: 'default' });
+    expect(codex.policy).toMatchObject({ billing: 'subscription', version: 'bundled-subscription' });
+    // A tier with no platform row skips the catalog on a seat.
+    const standard = await resolveTierEntry('standard', TEAM_A, null, 'agent', null, { billing: 'subscription' });
+    expect(standard.policy).toMatchObject({ version: 'bundled-subscription' });
+    expect(mockGetCachedOpenRouterCatalog).not.toHaveBeenCalled();
+  });
+
   it('a tier without a platform row falls through to the catalog and the bundled default', async () => {
     mockFindMany.mockResolvedValue([]);
     mockPlatformDefaults = new Map([['premium', platformRow('premium', 'claude-opus-5')]]);

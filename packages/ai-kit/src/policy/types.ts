@@ -36,8 +36,9 @@ export type PolicySurface = (typeof POLICY_SURFACES)[number];
  *   answer is an ordered chain: `fallbacks` are tried, in order, when the
  *   route before them is walled.
  *
- * buildd's runner `authType` corresponds (`oauth` is a seat), but buildd's own
- * claims do not ask with billing yet.
+ * buildd's runner `authType` corresponds (`oauth` is a seat): its claims ask
+ * with `subscription` when the run spends the runner's own login
+ * (apps/web/src/app/api/workers/claim/claim-billing.ts).
  */
 export const POLICY_BILLINGS = ['api', 'subscription'] as const;
 export type PolicyBilling = (typeof POLICY_BILLINGS)[number];

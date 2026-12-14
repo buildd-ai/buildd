@@ -58,6 +58,7 @@ describe('RFC 8414 authorization-server metadata', () => {
   it('advertises Client ID Metadata Document support for public clients', async () => {
     const body = await (await GET()).json();
     expect(body.client_id_metadata_document_supported).toBe(true);
+    expect(body.authorization_response_iss_parameter_supported).toBe(true);
     expect(body.token_endpoint_auth_methods_supported).toContain('none');
     expect(body.code_challenge_methods_supported).toEqual(['S256']);
   });

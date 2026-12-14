@@ -5418,7 +5418,7 @@ describe('POST /api/workers/claim', () => {
     // runner can read it. A requeue keeps that context. The next claim must
     // not mistake its own earlier output for a user pin — otherwise routing
     // inputs (tier, complexity, registry) can never change the model again.
-    async function claimOnce(taskRow: Record<string, unknown>) {
+    async function claimOnce(taskRow: Record<string, unknown>, account: Record<string, unknown> = {}) {
       mockAuthenticateApiKey.mockResolvedValue({
         id: 'account-1',
         maxConcurrentWorkers: 3,
@@ -5426,6 +5426,7 @@ describe('POST /api/workers/claim', () => {
         authType: 'api',
         maxCostPerDay: '100',
         totalCost: '5',
+        ...account,
       });
       mockWorkersFindMany.mockResolvedValueOnce([]);
       mockWorkspacesFindMany.mockResolvedValue([{ id: 'ws-1' }]);
@@ -5470,6 +5471,30 @@ describe('POST /api/workers/claim', () => {
       await claimOnce({ workspace: { id: 'ws-1', gitConfig: { claimPlanner: 'record' }, teamId: 'team-1' }, tier: 'premium' });
       expect(tierLookups.length).toBeGreaterThan(0);
       for (const args of tierLookups) expect(args[3]).toBe('agent');
+    });
+
+    // Billing (claim-billing.ts, model-policy spec "buildd on the policy"):
+    // a seat runner resolves against the subscription chain, an api-key
+    // runner exactly as before.
+    it('an api-key runner resolves its tier with api billing, unchanged', async () => {
+      tierLookups.length = 0;
+      const payload = await claimOnce({ workspace: { id: 'ws-1', gitConfig: { claimPlanner: 'record' }, teamId: 'team-1' }, tier: 'premium' });
+      expect(tierLookups.length).toBeGreaterThan(0);
+      for (const args of tierLookups) expect(args[5]).toEqual({ billing: 'api', backend: 'claude' });
+      expect(payload.predictedModel).toBe(TIER_DEFAULTS.premium.model);
+      expect(payload.context.resolvedTier.policy.billing).toBeUndefined();
+    });
+
+    it('a subscription runner on its own Claude login resolves with subscription billing', async () => {
+      tierLookups.length = 0;
+      const payload = await claimOnce(
+        { workspace: { id: 'ws-1', gitConfig: { claimPlanner: 'record' }, teamId: 'team-1' }, tier: 'premium' },
+        { authType: 'oauth', maxCostPerDay: null },
+      );
+      expect(tierLookups.length).toBeGreaterThan(0);
+      for (const args of tierLookups) expect(args[5]).toEqual({ billing: 'subscription', backend: 'claude' });
+      expect(payload.context.resolvedTier.policy).toMatchObject({ billing: 'subscription', version: 'bundled-subscription' });
+      expect(payload.context.resolvedTier.policy.fallbacks?.[0]?.provider).toBe('openai-codex');
     });
 
     it('a requeued task re-routes when its complexity changes (no team registry)', async () => {
