@@ -88,8 +88,13 @@ one it is for:
   the connection reaches, with your access level in each.
 - Every other action takes a `workspaceId`: the workspace UUID, `owner/repo`, the
   repo name or the workspace name.
-- A call without one is refused with `workspace_required` and the list of
-  choices. buildd never guesses a default.
+- `recall` and `learn` take it as a top-level argument
+  (`recall {query, workspaceId: "my-repo"}`); the `buildd_*` group tools take it
+  inside `params`.
+- A call without one is refused with `workspace_required`, an example of the
+  same call with `workspaceId` filled in, and the choices, name first. A
+  workspace the call's own arguments seem to name is offered as `didYouMean`.
+  buildd never guesses a default.
 - A name that matches more than one of your granted workspaces is refused with
   `workspace_ambiguous` and the matching choices. Use the UUID instead.
 - A workspace you did not grant, or one that does not exist, is refused with

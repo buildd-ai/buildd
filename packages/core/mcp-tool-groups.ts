@@ -594,7 +594,7 @@ export function actionHelp(action: string): string | null {
 function longDocs(action: string): string {
   return buildParamsDescription([action])
     .replace(/^Action-specific parameters\. By action:\n- [a-z_]+: /, '')
-    .replace(/\n\nNote: workspaceId accepts[\s\S]*$/, '');
+    .replace(/\n\nNote: workspaceId [\s\S]*$/, '');
 }
 
 /** The top-level `{ ... }` of a doc string, braces excluded. */

@@ -264,7 +264,7 @@ describe('boilerplate said once, not per tool', () => {
     const { tools } = setup();
     for (const [name, t] of Object.entries(tools)) {
       const d = (t as any).description as string;
-      expect({ name, note: d.includes('workspaceId accepts a UUID') }).toEqual({ name, note: false });
+      expect({ name, note: d.includes('Note: workspaceId') }).toEqual({ name, note: false });
       expect({ name, preamble: d.includes('Action-specific parameters') }).toEqual({ name, preamble: false });
       expect({ name, card: d.includes('Writes show the user an approval card') }).toEqual({ name, card: false });
     }

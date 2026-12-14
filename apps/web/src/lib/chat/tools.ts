@@ -376,7 +376,7 @@ function description(action: string, ops: string[] | null): string {
 function paramsText(action: string): string {
   return buildParamsDescription([action])
     .replace(/^Action-specific parameters\. By action:\n- /, '')
-    .replace(/\n\nNote: workspaceId accepts[\s\S]*$/, '')
+    .replace(/\n\nNote: workspaceId [\s\S]*$/, '')
     .slice(0, 1500);
 }
 

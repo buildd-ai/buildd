@@ -980,9 +980,19 @@ export function parseCorpora(input: unknown): { error: string } | null {
  * gate the deprecated buildd_memory tool uses; handleRecallAction /
  * handleLearnAction re-check `ctx.isSensitive` as defense in depth.
  */
+/**
+ * The workspaceId argument of the flat knowledge tools. Optional: a connection
+ * bound to one workspace acts there. A connection that reaches several
+ * (account-level /api/mcp) refuses a call without it and never picks one.
+ */
+export const WORKSPACE_ID_ARG = {
+  type: "string" as const,
+  description: "Workspace name, owner/repo, or UUID, e.g. 'audio-inbox'. Required on multi-workspace connections.",
+};
+
 export const recallToolDefinition = {
   name: "recall",
-  description: "Team knowledge base. Query this BEFORE starting work or diagnosing a failure — it holds prior gotchas, architecture decisions, and outcomes of past tasks. Pass the task title and any error message. Use scope=[\"memory\",\"task\"] to cover prior lessons AND recent outcomes in one call.",
+  description: "Team knowledge base. Query this BEFORE starting work or diagnosing a failure — it holds prior gotchas, architecture decisions, and outcomes of past tasks. Pass the task title and any error message. Use scope=[\"memory\",\"task\"] to cover prior lessons AND recent outcomes in one call. Multi-workspace connections need workspaceId first.",
   annotations: {
     readOnlyHint: true,
     destructiveHint: false,
@@ -1031,12 +1041,13 @@ export const recallToolDefinition = {
       },
       id: {
         type: "string" as const,
-        description: "Direct fetch by memory ID — bypasses ranking; all other params ignored. Accepts the full ID or the 8-char short ID a memory index line shows (m:1a2b3c4d).",
+        description: "Fetch one memory by full or 8-char short ID (m:1a2b3c4d); other params ignored.",
       },
       includeCandidates: {
         type: "boolean" as const,
         description: "Also return unverified candidate memories (not yet promoted). Default false.",
       },
+      workspaceId: WORKSPACE_ID_ARG,
     },
   },
 };
@@ -1077,13 +1088,14 @@ export const learnToolDefinition = {
       },
       scope: {
         type: "string" as const,
-        description: "Omit. Memories are always filed under the calling workspace's project; naming any other project is refused.",
+        description: "Omit: memories file under the workspace's own project; any other is refused.",
       },
       supersedes: {
         type: "array" as const,
         items: { type: "string" as const },
         description: "Memory IDs this entry replaces. Superseded entries drop out of default retrieval.",
       },
+      workspaceId: WORKSPACE_ID_ARG,
     },
     required: ["type", "title", "content"],
   },
@@ -1212,7 +1224,7 @@ export function buildParamsDescription(actions: readonly string[]): string {
   const lines = actions
     .filter(a => descriptions[a])
     .map(a => `- ${a}: ${descriptions[a]}`);
-  return `Action-specific parameters. By action:\n${lines.join('\n')}\n\nNote: workspaceId accepts a UUID, a repo name (e.g. "buildd"), or "owner/repo" (e.g. "buildd-ai/buildd"). Usually the repo folder name is enough — the org prefix is optional.`;
+  return `Action-specific parameters. By action:\n${lines.join('\n')}\n\nNote: workspaceId (in params) is a workspace name (e.g. "buildd"), "owner/repo" or a UUID; required when the connection reaches several workspaces.`;
 }
 
 export function buildMemoryDescription(actions: readonly string[]): string {
