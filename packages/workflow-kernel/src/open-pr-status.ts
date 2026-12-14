@@ -12,11 +12,36 @@
  *    `success` only when every required candidate check passed on that SHA and
  *    the review gate for releases lets it through.
  *
+ * A PR that closes (merged or not) while its head still reads `pending` gets
+ * `closedHeadStatus`: nothing answers a closed head again (the kernel's
+ * `landingStatusOf` is null once the delivery is over, and the floor lists open
+ * PRs only), so without it the check would read "Review in progress" forever.
+ *
  * Pure, like the rest of the gate: the host reads GitHub and the review state,
  * and publishes.
  */
 import { LANDING_STATUS_CONTEXT, REVIEW_STATUS_TERMS as T, clip, landingStatusOf, shortHeadSha as short, type LandingStatus } from './landing-gate';
 import type { KernelView } from './types';
+
+/**
+ * The status a closed PR's head is left with when the last one written there is still `pending`
+ * (a review was queued or running, or work on the PR had not finished, when it merged or closed).
+ * Null when the head shows anything else: a verdict, an approval or a failure stands as written,
+ * and a head with no status gets none.
+ *
+ * Merged: `success`, worded as no verdict. The head is in the base branch, so no other PR can
+ * land it on this check, and a pending or red mark on a merged PR reads as a review still running
+ * or one that refused it. Closed without merging: `failure`. The same SHA can come back on a new
+ * PR (a branch closed and opened again), and a PR buildd does not answer for keeps whatever the
+ * head shows, so a success there would pass a required check with no review. A red mark on a
+ * closed PR costs nothing, and any PR buildd answers for at that head is written over.
+ * The host also writes neither while another open PR has this head (a status belongs to the SHA).
+ */
+export function closedHeadStatus(sha: string, merged: boolean, shown: { state: string } | null): LandingStatus | null {
+  if (!shown || shown.state !== 'pending') return null;
+  if (merged) return { state: 'success', sha, description: clip(`${T.closed}: the PR was merged before a review of ${short(sha)} finished; no verdict`) };
+  return { state: 'failure', sha, description: clip(`${T.closed}: the PR was closed without merging before a review of ${short(sha)} finished; no verdict`) };
+}
 
 /** Whether anyone asked buildd to review a PR no delivery owns. */
 export type UnownedReview = 'not_requested' | 'in_progress' | 'changes_requested';

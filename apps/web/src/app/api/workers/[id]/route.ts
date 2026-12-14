@@ -3623,7 +3623,9 @@ async function patchWorker(
     });
     if (failoverBackend || !taskForBudget) {
       // nothing waits
-    } else if (isReviewerTaskContext(budgetTaskCtx)) {
+    } else if (isReviewerTaskContext(budgetTaskCtx) && taskForBudget.status !== 'cancelled') {
+      // A reviewer cancelled meanwhile (its PR merged or closed) waits for nothing: a pending
+      // written now would sit on a closed head, which nothing answers again.
       // Review approval (spec: "A usage wall is a wait"): a review held by a
       // wall is pending with its cause, never "unavailable" or a person's
       // decision. The kernel heard nothing (no attempt ended), so nothing

@@ -11,11 +11,12 @@ describe('a review held by a usage wall', () => {
     const calls: any[] = [];
     const wrote = await publishReviewBudgetWait(
       { context: ctx, resetsAt: new Date('2026-11-14T16:00:00Z') },
-      { api: async (...a) => { calls.push(a); return {}; } },
+      { api: async (...a) => { calls.push(a); return a[2] ? {} : { state: 'open' }; } },
     );
     expect(wrote).toBe(true);
-    expect(calls).toHaveLength(1);
-    const [installationId, path, init] = calls[0];
+    expect(calls).toHaveLength(2);
+    expect(calls[0][1]).toBe('/repos/acme/app/pulls/7');
+    const [installationId, path, init] = calls[1];
     expect(installationId).toBe(42);
     expect(path).toBe('/repos/acme/app/statuses/abc1234def');
     const body = JSON.parse(init.body);
@@ -26,6 +27,16 @@ describe('a review held by a usage wall', () => {
     });
     // Never a failure, never a human-decision request.
     expect(body.description).not.toMatch(/unavailable|person has to decide|blocked/i);
+  });
+
+  it.each(['closed'])('writes nothing on a PR that is no longer open (%s): its head was settled at the close', async (state) => {
+    const writes: any[] = [];
+    const wrote = await publishReviewBudgetWait(
+      { context: ctx, resetsAt: new Date('2026-11-14T16:00:00Z') },
+      { api: async (...a) => { if (a[2]) writes.push(a); return { state }; } },
+    );
+    expect(wrote).toBe(false);
+    expect(writes).toEqual([]);
   });
 
   it('writes nothing for a reviewer context without repo, head or installation', async () => {

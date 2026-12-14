@@ -107,7 +107,7 @@ describe('composition root', () => {
       'health-quality:failure-incident-recovery-on-pr-closed',
       'jev-decisions:verdict-on-close',
     ]);
-    expect(byEvent('pr.close_delivered')).toEqual(['jev-decisions:merge-readiness-outcome', 'reviews:pr-activity-on-close', 'reviews:review-callback-on-close', 'reviews:branch-retire-on-close']);
+    expect(byEvent('pr.close_delivered')).toEqual(['jev-decisions:merge-readiness-outcome', 'reviews:pr-activity-on-close', 'reviews:review-status-on-close', 'reviews:review-callback-on-close', 'reviews:branch-retire-on-close']);
     expect(byEvent('sweep.pr_hourly')).toEqual(['jev-decisions:merge-readiness-outcome-sweep', 'jev-decisions:escalation-dispatch-sweep', 'reviews:superseded-refresh-sweep', 'reviews:orphan-pr-sweep', 'reviews:fix-waiting-runner-sweep', 'reviews:branch-retire-sweep']);
     expect(byEvent('pr.red_check_unclassified')).toEqual(['jev-decisions:red-check-cause-judgement']);
     expect(byEvent('pr.review_submitted')).toEqual(['reviews:capture-review-feedback', 'reviews:github-verdict-mission-note']);
