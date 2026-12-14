@@ -35,6 +35,9 @@ export async function GET() {
     // and Claude Code use this only when it is advertised together with
     // `none` above (lib/oauth/client-metadata-document.ts).
     client_id_metadata_document_supported: true,
+    // RFC 9207: authorization responses carry `iss`, so a client that talks to
+    // several authorization servers can reject a response from the wrong one.
+    authorization_response_iss_parameter_supported: true,
   }, { headers: { 'Access-Control-Allow-Origin': '*' } });
 }
 
