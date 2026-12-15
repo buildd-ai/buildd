@@ -25,7 +25,7 @@
         "agents": "0.34.1",
       },
       "devDependencies": {
-        "@cloudflare/workers-types": "5.20261209.1",
+        "@cloudflare/workers-types": "5.20261211.1",
         "wrangler": "4.172.1",
       },
     },
@@ -33,7 +33,7 @@
       "name": "@buildd/control-plane",
       "version": "0.0.0",
       "devDependencies": {
-        "@cloudflare/workers-types": "5.20261209.1",
+        "@cloudflare/workers-types": "5.20261211.1",
         "wrangler": "4.172.1",
       },
     },
@@ -44,7 +44,7 @@
         "@buildd/dispatch-contract": "workspace:*",
       },
       "devDependencies": {
-        "@cloudflare/workers-types": "5.20261209.1",
+        "@cloudflare/workers-types": "5.20261211.1",
         "wrangler": "4.172.1",
       },
     },
@@ -55,7 +55,7 @@
         "@buildd/ai-kit": "workspace:*",
       },
       "devDependencies": {
-        "@cloudflare/workers-types": "5.20261209.1",
+        "@cloudflare/workers-types": "5.20261211.1",
         "wrangler": "4.172.1",
       },
     },
@@ -73,7 +73,7 @@
     },
     "apps/runner": {
       "name": "@buildd/runner",
-      "version": "0.414.4",
+      "version": "0.415.0",
       "dependencies": {
         "@anthropic-ai/claude-agent-sdk": "^0.3.341",
         "@buildd/core": "workspace:*",
@@ -93,7 +93,7 @@
     },
     "apps/web": {
       "name": "@buildd/web",
-      "version": "0.414.4",
+      "version": "0.415.0",
       "dependencies": {
         "@ai-sdk/anthropic": "^4.0.65",
         "@ai-sdk/openai": "^4.0.78",
@@ -182,7 +182,7 @@
     },
     "packages/core": {
       "name": "@buildd/core",
-      "version": "0.414.4",
+      "version": "0.415.0",
       "dependencies": {
         "@ast-grep/napi": "^0.51.0",
         "@buildd/ai-kit": "workspace:*",
@@ -223,7 +223,7 @@
     },
     "packages/shared": {
       "name": "@buildd/shared",
-      "version": "0.414.4",
+      "version": "0.415.0",
       "devDependencies": {
         "@types/node": "^26.0.0",
         "typescript": "^6.0.0",
@@ -456,7 +456,7 @@
 
     "@cloudflare/workerd-windows-64": ["@cloudflare/workerd-windows-64@1.20261207.1", "", { "os": "win32", "cpu": "x64" }, "sha512-0YR5+B8FxK+f6sM9XqSHB0mlS+51pCVfWnnX+wOk2rElwDjU/NbrMX6ftuRsBErup/nFnpQpqhgxGSR7o76oIA=="],
 
-    "@cloudflare/workers-types": ["@cloudflare/workers-types@5.20261209.1", "", {}, "sha512-lyB8jCoYY+hnnM3XbPmey85OtcSvzPdsakwi5ry5BYhoFUKAijYEncYPtzLYaRj1wYFrMzzozr6DzcGDsN0KAA=="],
+    "@cloudflare/workers-types": ["@cloudflare/workers-types@5.20261211.1", "", {}, "sha512-YRLqA8XVBT78i2GjU6A0Tl+crHfwMegzNRkszSapYAXMQx54xREyFUQ6dmMAqn+KYgOHoCX5nRa1JO8VbLbp7A=="],
 
     "@cloudflare/workers-utils": ["@cloudflare/workers-utils@0.63.0", "", { "dependencies": { "@cspotcode/source-map-support": "0.8.1", "chalk": "5.3.0", "dotenv": "16.3.1", "undici": "7.30.2" }, "peerDependencies": { "vitest": "^4.1.0 || ^5.0.0" }, "optionalPeers": ["vitest"] }, "sha512-sPT0MuY5H/8Vl+YUbmxYml3MYD2aIDTe5joN9koXbyiB/CQ956JtSgEPwbE8yTkci9DWBv3uB5CDPopNLZIQsw=="],
 

@@ -253,6 +253,35 @@ describe('GET /api/oauth/authorize — Client ID Metadata Document clients', () 
     expect(lastCode?.clientId).toBe(CLAUDE_CIMD);
   });
 
+  // RFC 9207: every authorization response (success and error) names the issuer
+  // so a client that serves several authorization servers can tell them apart.
+  it('approval redirect carries the issuer as iss (RFC 9207)', async () => {
+    const page = await GET(authorizeRequest('https://claude.ai/api/mcp/auth_callback', { client_id: CLAUDE_CIMD, resource: 'https://buildd.dev/api/mcp' }));
+    const fields = consentFields(await page.text());
+    const body = new URLSearchParams({ ...fields, decision: 'approve' });
+    body.append('tmode.team-1', 'all');
+    body.append('tmode.team-2', 'none');
+    const res = await POST(new NextRequest('https://buildd.dev/api/oauth/authorize', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://buildd.dev' },
+      body: body.toString(),
+    }));
+    const html = await res.text();
+    expect(html).toContain('code=');
+    expect(html).toContain('iss=https%3A%2F%2Fbuildd.dev');
+  });
+
+  it('error redirect carries the issuer as iss (RFC 9207)', async () => {
+    const res = await GET(authorizeRequest('https://claude.ai/api/mcp/auth_callback', {
+      client_id: CLAUDE_CIMD,
+      resource: 'https://buildd.dev/api/mcp',
+      response_type: 'token',
+    }));
+    const location = res.headers.get('location') ?? '';
+    expect(location).toContain('error=');
+    expect(new URL(location).searchParams.get('iss')).toBe('https://buildd.dev');
+  });
+
   it("Claude Code's loopback redirect on an ephemeral port is accepted", async () => {
     const res = await GET(authorizeRequest('http://localhost:3118/callback', { client_id: CLAUDE_CODE_CIMD, resource: 'https://buildd.dev/api/mcp' }));
     expect(res.status).toBe(200);
@@ -476,7 +505,7 @@ describe('POST /api/oauth/authorize — consent decision', () => {
     expect(res.status).toBe(200);
     expect(authCodeInserts).toBe(1);
     const html = await res.text();
-    expect(html).toContain('<a href="https://client.example.com/callback?code=');
+    expect(html).toContain('<a href="https://client.example.com/callback?iss=https%3A%2F%2Fbuildd.dev&amp;code=');
     expect(html).toContain('state=fake-state');
   });
 
@@ -555,8 +584,8 @@ describe('POST /api/oauth/authorize — authorized interstitial', () => {
     const html = await res.text();
 
     // Non-script navigation paths both present and pointed at the callback.
-    expect(html).toMatch(/<meta http-equiv="refresh" content="\d+;url=https:\/\/client\.example\.com\/callback\?code=[^"]*"/);
-    expect(html).toContain('<a href="https://client.example.com/callback?code=');
+    expect(html).toMatch(/<meta http-equiv="refresh" content="\d+;url=https:\/\/client\.example\.com\/callback\?iss=https%3A%2F%2Fbuildd\.dev&amp;code=[^"]*"/);
+    expect(html).toContain('<a href="https://client.example.com/callback?iss=https%3A%2F%2Fbuildd.dev&amp;code=');
     expect(html).toContain('Acme Workspace');
     // No inline script may carry the callback URL.
     for (const body of inlineScripts(html)) {

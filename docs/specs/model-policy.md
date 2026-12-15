@@ -8,7 +8,7 @@ domain: integrations
 surfaces: [packages/ai-kit/src/policy/resolve.ts, packages/ai-kit/src/policy/client.ts, apps/model-policy/src/handler.ts, packages/core/model-policy.ts]
 related: [model-routing-and-tiers, usage-and-cost-accounting]
 keywords: [model policy, surface, tier, billing, subscription, fallbacks, coding, chat, resolve-only, remotePolicy, createPolicyClient, policy token, shadow, split, adaptive, planId, outcomes]
-verified_by: [packages/ai-kit/src/policy/resolve.test.ts, packages/ai-kit/src/policy/subscription.test.ts, packages/ai-kit/src/policy/protocol.test.ts, packages/ai-kit/src/policy/client.test.ts, packages/ai-kit/src/policy/contract.test.ts, apps/model-policy/src/handler.test.ts, apps/model-policy/src/imports.test.ts, packages/core/__tests__/model-policy.test.ts, packages/core/__tests__/model-policy-authority.test.ts]
+verified_by: [packages/ai-kit/src/policy/resolve.test.ts, packages/ai-kit/src/policy/subscription.test.ts, packages/ai-kit/src/policy/protocol.test.ts, packages/ai-kit/src/policy/client.test.ts, packages/ai-kit/src/policy/contract.test.ts, apps/model-policy/src/handler.test.ts, apps/model-policy/src/imports.test.ts, packages/core/__tests__/model-policy.test.ts, packages/core/__tests__/model-policy-authority.test.ts, apps/web/src/app/api/workers/claim/claim-billing.test.ts]
 supersedes: []
 # Structural conformance only; passing does not certify every prose invariant.
 assertions:
@@ -94,8 +94,8 @@ under a fixed precedence, and the caller MUST NOT be able to declare intent.
   (`pickSubscriptionRoutes`). The answer is the chain's first route plus
   `fallbacks`, in order, tried when the one before is walled or out of budget
   before it did any work. Chains name seat providers only, 1-8 routes.
-  Experiments do not apply. A runner's `authType: oauth` is a seat, but buildd's
-  own claims do not resolve with `billing` yet.
+  Experiments do not apply. buildd's claims send `subscription` for a run on a
+  runner's own seat login (below, "buildd on the policy").
 - A client sends `billing` only when it is `subscription`, so an `api` request
   reaches a service that predates the field unchanged. A subscription decision
   is refused unless its primary and every fallback are seat providers; its
@@ -202,6 +202,38 @@ second tier resolver in buildd.
   tier request (`shorthandPinTier`) and resolves through the policy. A model
   the runner cannot launch is replaced by the dispatch guard, and the claim
   then stores no policy decision (none ran).
+- A claim resolves with `billing` (`claimBilling`,
+  `apps/web/src/app/api/workers/claim/claim-billing.ts`): `subscription` when
+  an `authType: 'oauth'` runner's run spends its own login, following the
+  runner's own credential precedence (Claude: the model route is the seat, or
+  the Coding policy pins the machine, and the runner's own provider is not
+  set; Codex: its machine `codex login` (`CODEX_HOME`, no `OPENAI_API_KEY`
+  in its env), which beats a delivered key, with no team endpoint applied and
+  no machine `OPENAI_BASE_URL`; never under `personal_only`), `api`
+  otherwise. An api claim's request is unchanged (no `billing` field). A
+  subscription claim keeps registry rows first, then (Claude only) an
+  anthropic platform default, then the service's seat chain, then
+  `DEFAULT_SUBSCRIPTION_POLICY`; never the catalog or the api mapping. A
+  Codex seat claim therefore carries a concrete Codex model id, where an api
+  claim's Claude id is dropped by the runner and Codex uses the account
+  default. The service's last good answer and its 30s cooldown are
+  kept per billing (a call failed when the kit answered `cached` or
+  `fallback`), so a seat request an old service cannot answer never takes api
+  or chat calls off it. A live `bundled` seat answer drops any cached
+  chain for that request (a removed override does not linger).
+- buildd applies the chain's order through its own backend failover, not by
+  walking `fallbacks` in a run: the claim picks the backend first (a walled
+  Claude seat flips to Codex, `docs/specs/provider-failover.md`), then serves
+  the chain's first route for that backend (`subscriptionTierEntry`). That
+  matches the chain's order for the bundled chain and any chain ordered
+  Claude-then-Codex; buildd does not follow a chain that puts Codex first (a
+  normal claim still starts on Claude), and does not retry a second route of
+  the same provider. A walled run (at any point, before its first tool call
+  included) is the "usage wall is a wait" path: the task is requeued without
+  spending an attempt, and the next claim sees the
+  pause and fails over to the chain's next provider (when the task is not
+  pinned to its backend and the team allows the other one). The served route's
+  successors are recorded as `context.resolvedTier.policy.fallbacks`.
 - Coding outcomes go to the service only for a decision it issued (a
   planId): `tests` from CI on the run's PR, `review_verdict` + `rework` from
   the reviewer, `merged` on merge, `duration` + `cost` at the run's end. Chat
@@ -216,6 +248,9 @@ second tier resolver in buildd.
   service is not asked for that tier.
 - AC-6: WHEN the service fails THEN the claim resolves from the last good
   answer with no planId, or the bundled policy, and the next 30s make no call.
+- AC-8: WHEN a subscription runner claims a Codex task THEN the service is
+  asked with `billing: 'subscription'` and the claim serves the chain's
+  `openai-codex` route; an api-key runner's request carries no `billing`.
 
 ## Verification gaps
 
@@ -224,4 +259,23 @@ second tier resolver in buildd.
   `BUILDD_MODEL_POLICY_URL`/`_TOKEN` are set, buildd resolves locally (registry
   + bundled policy) and reports no outcomes.
 - buildd's own model-routing experiment and tier pools still draw arms on top
-  of the policy's decision; they are not yet policy experiments.
+  of the policy's decision; they are not yet policy experiments. On a
+  subscription claim, tier pool arms (api-priced challengers) are not drawn,
+  and a routing-experiment treatment arm resolves its tier with the claim's
+  billing (the seat chain), so neither hands a seat an api pick.
+- An outcome report names the plan, not the route that ran: a Codex run
+  served from the second route of a chain reports against the chain's plan.
+- A seat route's `effort` is recorded on the entry but a claim delivers no
+  tier effort to the runner (true of api routes too).
+- Codex's own login is read from the runner's claim capabilities
+  (`CODEX_HOME` without `OPENAI_API_KEY`). `CODEX_HOME` is reported for the
+  env var alone, and a machine `auth.json` can hold an API key; either reads
+  as a login. The runner reports the exact kind only in its heartbeat
+  (`codexAuthSource`), which the claim does not read. Machine config the claim
+  cannot see (an operator `ANTHROPIC_BASE_URL`, a runner's local model) reads
+  as the seat, as it does for the existing seat predicate. A Claude
+  route lookup that fails reads as the seat (the existing budget predicate),
+  so billing can be `subscription` for a run that then gets a team key; the
+  seat chain's Claude ids are API ids, so the run still starts. A runner whose
+  Codex is walled mid-run is not moved within the run: buildd's failover is
+  per claim.

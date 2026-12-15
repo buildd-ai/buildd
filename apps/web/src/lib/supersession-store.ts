@@ -52,6 +52,8 @@ const CANDIDATE_COLUMNS = {
   subjectResolution: true,
   context: true,
   createdAt: true,
+  // `unboundOnly` (a kernel-owned PR) keeps the delivery's attempts out; unselected, every task would read unbound.
+  deliveryId: true,
 } as const;
 
 function eventPrNumber(event: SubjectEvent): number | null {

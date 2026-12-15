@@ -71,7 +71,7 @@ import {
   type GrantWorkspaceResolution,
 } from "@/lib/mcp-grants";
 import type { ToolResult, WorkspaceListing } from "@buildd/core/mcp-tools";
-import { callSubjectWorkspace, callWorkspaceRef, grantCreateTarget, grantWorkspaceRefusal, toListing, type JsonRpcMessage } from "@/lib/mcp-grant-session";
+import { callSubjectWorkspace, callWorkspaceRef, grantCreateTarget, boundWorkspaceMismatch, grantWorkspaceRefusal, toListing, type JsonRpcMessage } from "@/lib/mcp-grant-session";
 import { sqlWhere } from '@buildd/core/db/relational-sql';
 import { settleWorkChanges } from '@/lib/settle-work-changes';
 import { isUuid } from '@/lib/uuid';
@@ -583,6 +583,14 @@ function createMcpServer(api: ApiFn, accountLevel: 'trigger' | 'worker' | 'admin
             content: [{ type: "text" as const, text: `Error: ${name} is not available in sensitive workspaces.` }],
             isError: true,
           };
+        }
+        // A named workspace must be the one this call acts in. On an
+        // account-level connection the grant step above already resolved it
+        // and rewrote it to the bound id; a connection bound to one workspace
+        // refuses any other, instead of answering from its own.
+        if (typeof args?.workspaceId === 'string' && args.workspaceId.trim()) {
+          const mismatch = await boundWorkspaceMismatch(args.workspaceId, await getWorkspaceId());
+          if (mismatch) return mismatch;
         }
         // Workspace / memory store resolution shared with buildd_memory
         const resolved = await resolveMemoryContext({
@@ -1261,7 +1269,7 @@ async function handleGrantMcpRequest(req: Request, jwt: string): Promise<Respons
       const subject = await callSubjectWorkspace(args, choices);
       if (subject) r = { kind: 'ok', workspace: subject };
     }
-    if (r.kind !== 'ok') { refusal = grantWorkspaceRefusal(r); break; }
+    if (r.kind !== 'ok') { refusal = grantWorkspaceRefusal(r, { tool: call.params?.name, args }); break; }
     // Downstream sees the resolved id, never the name: no second, wider
     // name lookup can happen behind this one.
     if (holder && holder.workspaceId !== r.workspace.workspaceId) holder.workspaceId = r.workspace.workspaceId;
@@ -1277,7 +1285,7 @@ async function handleGrantMcpRequest(req: Request, jwt: string): Promise<Respons
   const readOnly = !grant.scopes.includes('write');
   const instructions = `**Account-level connection:** reaches ${choices.length} workspace${choices.length === 1 ? '' : 's'}${teamCount > 1 ? ` across ${teamCount} teams` : ''}${readOnly ? ', read only' : ''}, as ${grant.actsAs === 'agent' ? 'your agent (person-only actions are refused)' : 'you'}. `
     + (choices.length > 1 && !connectionDefault
-      ? 'Call `list_workspaces`, then pass workspaceId (UUID, owner/repo or name) on every other action (a full taskId, missionId or workerId names its own); a call without one is refused with the choices, never routed to a default.'
+      ? 'Call `list_workspaces`, then pass workspaceId (name, owner/repo or UUID, e.g. workspaceId: "my-repo") on every other call: a top-level argument of `recall` and `learn`, inside params on buildd_* tools (a full taskId, missionId or workerId names its own); a call without one is refused with the choices, never routed to a default.'
       : `Calls act in "${(connectionDefault ?? choices[0]).name}" unless they pass another workspaceId.`);
 
   const appBaseUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://buildd.dev';
@@ -1325,7 +1333,7 @@ async function handleGrantMcpRequest(req: Request, jwt: string): Promise<Respons
     // call. No workspace is bound, so a self-call here authenticates as nothing.
     const level = choices.some((c) => c.level === 'admin') ? 'admin' : 'worker';
     const api = createApi(selfOrigin, jwt, null);
-    server = createMcpServer(api, level, undefined, undefined, undefined, workerParam || undefined, 'oauth', appBaseUrl, false, undefined, toolSurface, grantTokenScopes(grant.scopes), choices.map((c) => c.workspaceId), false, null, principal, { listWorkspaces, instructions, refusal: refusal ?? (calls.length > 0 ? grantWorkspaceRefusal({ kind: 'required', choices }) : undefined) });
+    server = createMcpServer(api, level, undefined, undefined, undefined, workerParam || undefined, 'oauth', appBaseUrl, false, undefined, toolSurface, grantTokenScopes(grant.scopes), choices.map((c) => c.workspaceId), false, null, principal, { listWorkspaces, instructions, refusal: refusal ?? (calls.length > 0 ? grantWorkspaceRefusal({ kind: 'required', choices }, { tool: calls[0].params?.name, args: calls[0].params?.arguments }) : undefined) });
   }
 
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
