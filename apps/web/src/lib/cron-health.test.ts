@@ -2,6 +2,7 @@ process.env.NODE_ENV = 'test';
 
 import { describe, it, expect } from 'bun:test';
 import {
+  failingStepsNote,
   evaluateCronHealth,
   MIN_RUNS_FOR_ALARM,
   ALERT_SUPPRESS_MS,
@@ -153,5 +154,22 @@ describe('evaluateCronHealth — findings polarity', () => {
   it('does not judge on too few runs', () => {
     const runs = Array.from({ length: MIN_RUNS_FOR_ALARM - 1 }, (_, i) => finding(i + 1));
     expect(evaluateCronHealth(runs, NOW, 'findings').alarm).toBe(false);
+  });
+});
+
+describe('failingStepsNote', () => {
+  const at = (m: number) => new Date(Date.UTC(2026, 0, 1, 12, m));
+  it('names the failing steps of the newest run that recorded them', () => {
+    const rows = [
+      { startedAt: at(1), result: { failing: ['trunk: 2 errors'] } },
+      { startedAt: at(5), result: { failing: ['parkedCommands: threw "db down"', 'trunk: 2 errors'] } },
+    ];
+    expect(failingStepsNote(rows)).toBe('Latest run failing: parkedCommands: threw "db down"; trunk: 2 errors');
+  });
+  it('says nothing when no run recorded step names, or they are empty or malformed', () => {
+    expect(failingStepsNote([])).toBe('');
+    expect(failingStepsNote([{ startedAt: at(1), result: null }])).toBe('');
+    expect(failingStepsNote([{ startedAt: at(1), result: { failing: [] } }])).toBe('');
+    expect(failingStepsNote([{ startedAt: at(1), result: { failing: 'x' } }])).toBe('');
   });
 });

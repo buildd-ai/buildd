@@ -140,3 +140,19 @@ export function evaluateCronHealth(
 
   return quiet;
 }
+
+/**
+ * Which steps the newest run that recorded them says were failing (`result.failing`, a list of words
+ * a route like kernel-floor writes), for the alert text: "N errors, 0 changed" alone does not say where.
+ * Empty when no run in the window recorded any.
+ */
+export function failingStepsNote(rows: Array<{ startedAt: Date; result?: unknown }>): string {
+  const newest = [...rows].sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime());
+  for (const r of newest) {
+    const failing = (r.result as { failing?: unknown } | null | undefined)?.failing;
+    if (Array.isArray(failing) && failing.length && failing.every((f) => typeof f === 'string')) {
+      return `Latest run failing: ${failing.join('; ')}`;
+    }
+  }
+  return '';
+}

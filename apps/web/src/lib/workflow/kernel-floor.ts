@@ -143,6 +143,35 @@ export function kernelFloorOutcome(r: KernelFloorResult): { processed: number; c
   };
 }
 
+/**
+ * Which steps added errors to a pass, in words: a steady "N errors per run" alert is useless without
+ * it. Mirrors the sum in `kernelFloorOutcome` term for term; a thrown step names its message.
+ */
+export function kernelFloorFailures(r: KernelFloorResult): string[] {
+  const out: string[] = [];
+  const threw = (name: string, v: Isolated<unknown>): boolean => {
+    if (ok(v)) return false;
+    out.push(`${name}: threw "${(v as { error: string }).error}"`);
+    return true;
+  };
+  const count = (name: string, n: number, what = 'error') => { if (n > 0) out.push(`${name}: ${n} ${what}${n === 1 ? '' : 's'}`); };
+  if (!threw('kernelOutbox', r.kernelOutbox)) count('kernelOutbox', (r.kernelOutbox as { failed: number }).failed, 'failed effect');
+  if (!threw('epochOutbox', r.epochOutbox)) { const e = r.epochOutbox as { failed: number; dead: number }; count('epochOutbox', e.failed + e.dead, 'failed or dead effect'); }
+  if (!threw('kernelFloor', r.kernelFloor)) count('kernelFloor', (r.kernelFloor as { errors: number }).errors);
+  if (!threw('trunk', r.trunk)) count('trunk', (r.trunk as { errors: number }).errors);
+  if (!threw('treadmillCycles', r.treadmillCycles)) count('treadmillCycles', (r.treadmillCycles as { errors: number }).errors);
+  threw('commandsPruned', r.commandsPruned);
+  if (!threw('parkedCommands', r.parkedCommands)) count('parkedCommands', (r.parkedCommands as { dead: number }).dead, 'command given up');
+  if (!threw('openPrStatuses', r.openPrStatuses)) {
+    const o = r.openPrStatuses as { errors: number; coverage: { missing: { repoFullName: string; prNumber: number }[] } };
+    count('openPrStatuses', o.errors);
+    const m = o.coverage.missing;
+    if (m.length) out.push(`openPrStatuses: ${m.length} head${m.length === 1 ? '' : 's'} without status (${m.slice(0, 5).map((h) => `${h.repoFullName}#${h.prNumber}`).join(', ')}${m.length > 5 ? ', …' : ''})`);
+  }
+  threw('deadEffects', r.deadEffects);
+  return out;
+}
+
 export function logKernelFloor(r: KernelFloorResult, where: string): void {
   const line = (label: string, v: Isolated<object | number>) =>
     ok(v) ? console.log(`[${label}] ${where} ${JSON.stringify(v)}`) : console.error(`[${label}] ${where} error:`, (v as { error: string }).error);
@@ -155,6 +184,8 @@ export function logKernelFloor(r: KernelFloorResult, where: string): void {
   line('KernelParkedCommands', r.parkedCommands);
   line('OpenPrStatuses', r.openPrStatuses);
   line('DeadEffects', r.deadEffects);
+  const failing = kernelFloorFailures(r);
+  if (failing.length) console.error(`[KernelFloor] ${where} failing: ${failing.join('; ')}`);
 }
 
 export const KERNEL_FLOOR_JOB = 'kernel-floor';
@@ -210,7 +241,7 @@ export async function runScheduledKernelFloor(o: { env?: Record<string, string |
     const req = new NextRequest('https://control-plane.internal/__cron/kernel-floor', { headers: { authorization: `Bearer ${env.CRON_SECRET}` } });
     await withCronRun(KERNEL_FLOOR_JOB, req, async (report) => {
       await pass();
-      report({ ...kernelFloorOutcome(result!), result: { host: 'control-plane', ...result } as Record<string, unknown> });
+      report({ ...kernelFloorOutcome(result!), result: { host: 'control-plane', failing: kernelFloorFailures(result!), ...result } as Record<string, unknown> });
       return NextResponse.json({ ok: true });
     });
     // withCronRun reads its secret from process.env; a mismatch refuses before the handler. Never skip the floor for that.
