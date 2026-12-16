@@ -35,6 +35,7 @@ import { notifyOperator } from '@/lib/pushover';
 import { getCronJobPolarity } from '@buildd/core/signal-registry';
 import {
   evaluateCronHealth,
+  failingStepsNote,
   HEALTH_WINDOW_MS,
   type CronRunSummary,
 } from '@/lib/cron-health';
@@ -176,7 +177,7 @@ async function checkHealth(job: string, runId: string | null, now: Date): Promis
       eq(cronRuns.job, job),
       gt(cronRuns.startedAt, new Date(now.getTime() - HEALTH_WINDOW_MS)),
     )),
-    columns: { ok: true, errors: true, changed: true, alertedAt: true, startedAt: true },
+    columns: { ok: true, errors: true, changed: true, alertedAt: true, startedAt: true, result: true },
     orderBy: sqlOrderBy(desc(cronRuns.startedAt)),
     limit: 50,
   });
@@ -192,7 +193,7 @@ async function checkHealth(job: string, runId: string | null, now: Date): Promis
     message:
       polarity === 'findings'
         ? `${verdict.reason}. This job keeps finding a real problem that is not resolving on its own.`
-        : `${verdict.reason}. This job is running but accomplishing nothing.`,
+        : `${verdict.reason}. This job is running but accomplishing nothing.${failingStepsNote(rows) ? ` ${failingStepsNote(rows)}.` : ''}`,
     priority: 0,
   });
 

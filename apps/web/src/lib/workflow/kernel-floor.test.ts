@@ -18,7 +18,7 @@ mock.module('@/lib/redis', () => ({
 }));
 
 import { REVIEW_DISPATCH_BACKOFF_MS, REVIEW_DISPATCH_RETRIES } from '@buildd/workflow-kernel/handlers/review';
-import { KERNEL_FLOOR_PERIOD_MS, kernelFloorOutcome, runKernelFloor, runScheduledEffectTick, runScheduledKernelFloor, type KernelFloorDeps } from './kernel-floor';
+import { KERNEL_FLOOR_PERIOD_MS, kernelFloorFailures, kernelFloorOutcome, runKernelFloor, runScheduledEffectTick, runScheduledKernelFloor, type KernelFloorDeps } from './kernel-floor';
 import { TRUNK_RECHECK_QUEUE, scheduleTrunkRecheck } from './trunk-recheck';
 import { setKernelHost } from './kernel-host';
 import { setKernelSpanSink, type KernelSpanRecord } from './kernel-telemetry';
@@ -116,6 +116,31 @@ describe('isolation', () => {
     expect(r.parkedCommands).toEqual({ error: 'db down' });
     expect(r.kernelOutbox).toMatchObject({ done: 2 });
     expect(kernelFloorOutcome(r).errors).toBe(1);
+  });
+});
+
+// A steady "N errors per run" alert is useless unless it says which steps: name them.
+describe('kernelFloorFailures', () => {
+  it('names nothing on a clean pass', async () => {
+    expect(kernelFloorFailures(await runKernelFloor(steps().deps))).toEqual([]);
+  });
+
+  it('names each step that added errors, with the count or the thrown message', async () => {
+    const r = await runKernelFloor(steps({
+      reconcileTrunkIncidents: async () => ({ checked: 1, resolved: 0, recovered: 0, stillRed: 1, errors: 2 }),
+      drainParkedCommands: async () => { throw new Error('db down'); },
+      publishOpenPrStatuses: async () => ({
+        repos: 1, checked: 2, published: 0, republished: 0, unchanged: 0, candidates: 0, errors: 0,
+        coverage: { context: 'Buildd / Review approval', checked: 2, missing: [{ repoFullName: 'o/r', prNumber: 7, sha: 'abc' }], verdict: 'gaps' },
+      }),
+    }).deps);
+    expect(kernelFloorFailures(r)).toEqual([
+      'trunk: 2 errors',
+      'parkedCommands: threw "db down"',
+      'openPrStatuses: 1 head without status (o/r#7)',
+    ]);
+    // The names account for every error the outcome counts.
+    expect(kernelFloorOutcome(r).errors).toBe(2 + 1 + 1);
   });
 });
 
