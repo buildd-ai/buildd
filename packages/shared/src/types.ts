@@ -998,8 +998,10 @@ export interface TaskEvidence {
 /**
  * `fix_check_still_red`: a CI-fix attempt reported success while the check it
  * was sent to fix was still red (or not yet green) on the PR head.
+ * `fix_head_unchanged`: a review or CI fix attempt completed with the PR head
+ * still at the commit it was filed for: it pushed nothing (apps/web/src/lib/fix-no-change.ts).
  */
-export type TaskMismatchKind = 'pushed_without_diff' | 'success_with_red_check' | 'last_command_failed' | 'fix_check_still_red';
+export type TaskMismatchKind = 'pushed_without_diff' | 'success_with_red_check' | 'last_command_failed' | 'fix_check_still_red' | 'fix_head_unchanged';
 
 /** One claim the task made that its own record contradicts. */
 export interface TaskMismatch {
@@ -5634,6 +5636,51 @@ export interface FailureRecoveryCauseGroup {
   supersededBy?: string;
   /** The rule key when this membership was assigned: an override lapses once the rule key changes. */
   ruleKey?: string;
+}
+
+// ── Team embedding usage (GET /api/workspaces/[id]/knowledge-health `embeddingUsage`) ──
+
+/** Whose key paid for embedding calls: buildd's platform key, the team's own provider key, nobody (a free/local model), or not recorded. */
+export type EmbeddingBilledKey = 'buildd' | 'team' | 'none' | 'unknown';
+
+/** Embedding usage over a window. Cost is an ESTIMATE from a built-in list-price table, never a billed figure. */
+export interface EmbeddingUsageTotals {
+  /** First UTC day in the window (`YYYY-MM-DD`); the window runs through today. */
+  since: string;
+  /** Input tokens: provider-reported where the API returns usage, else estimated. */
+  tokens: number;
+  /** The part of `tokens` that was estimated because the API reported no usage. */
+  estimatedTokens: number;
+  requests: number;
+  vectors: number;
+  /** Estimated USD for the priced tokens; null when tokens were spent and none of them is priced. Free providers count as 0. */
+  estimatedCostUsd: number | null;
+  /** Paid tokens on a model with no known price: not in `estimatedCostUsd`. */
+  unpricedTokens: number;
+}
+
+/** One provider, key and model over the 30-day window. */
+export interface EmbeddingUsageByModel {
+  /** `voyage`, `openrouter`, `openai`, `litellm`, `local_runner`; null when not recorded. */
+  embeddingProvider: string | null;
+  billedKey: EmbeddingBilledKey;
+  model: string;
+  tokens: number;
+  estimatedTokens: number;
+  requests: number;
+  vectors: number;
+  /** USD per 1M tokens used for the estimate; null when the model is unpriced. */
+  pricePer1MTokensUsd: number | null;
+  estimatedCostUsd: number | null;
+}
+
+export interface TeamEmbeddingUsage {
+  teamId: string;
+  /** Always true: every cost here is an estimate. */
+  estimate: true;
+  windows: { '1d': EmbeddingUsageTotals; '7d': EmbeddingUsageTotals; '30d': EmbeddingUsageTotals };
+  /** Last 30 days by provider, key and model, largest first. */
+  byModel: EmbeddingUsageByModel[];
 }
 
 /** How a spec revision was approved, as recorded with the approval. `conversation` is approval by the owner's own message. */

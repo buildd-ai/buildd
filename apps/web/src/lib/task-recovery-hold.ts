@@ -10,6 +10,13 @@
  * failure the hold is exhausted and only a healthy credential or an operator
  * releases it. The task is never `failed` for it.
  *
+ * A runner's own login (`account:<id>`) is one machine's credential, not the
+ * team's: the floor holds back only the runners whose login failed during the
+ * hold (`failedAccountKeys`). Any other account may claim the task at once
+ * (`holdPassesAccount`, mirrored in SQL by the claim's `startAt` gate). The
+ * list keeps two broken logins from passing the task back and forth with no
+ * floor at all.
+ *
  * Release goes through `releaseCredentialHolds`: from the credential write
  * path (`requeueAuthFailedTasks`), and from the `infrastructure_failure`
  * incident's `release_hold` repair once the credential checks healthy.
@@ -47,7 +54,15 @@ export interface CredentialHold {
   releasedAt?: string;
   releasedBy?: string;
   lastWorkerId?: string;
+  /**
+   * `account:<id>` keys of runner logins that failed auth during this hold
+   * (carried across episodes until a release). Only those accounts wait for
+   * the floor; set only when a runner's own login failed.
+   */
+  failedAccountKeys?: string[];
 }
+
+export const RUNNER_LOGIN_KEY_PREFIX = 'account:';
 
 export interface CredentialIdentity {
   credentialKey: string;
@@ -90,6 +105,11 @@ export function planCredentialHold(input: {
   const probeAt = exhausted
     ? addMinutes(input.now, CREDENTIAL_HOLD_EXHAUSTED_DAYS * 24 * 60)
     : addMinutes(input.now, CREDENTIAL_HOLD_PROBE_MINUTES[attempts - 1] ?? CREDENTIAL_HOLD_PROBE_MINUTES[CREDENTIAL_HOLD_PROBE_MINUTES.length - 1]);
+  const isRunnerLogin = input.credential.credentialKey.startsWith(RUNNER_LOGIN_KEY_PREFIX);
+  const carried = prior && !prior.releasedAt ? (prior.failedAccountKeys ?? []) : [];
+  const failedAccountKeys = isRunnerLogin
+    ? [...new Set([...carried, input.credential.credentialKey])]
+    : (carried.length ? carried : undefined);
   const hold: CredentialHold = {
     ...input.credential,
     since: input.now,
@@ -98,6 +118,7 @@ export function planCredentialHold(input: {
     probeAt,
     exhausted,
     ...(input.workerId ? { lastWorkerId: input.workerId } : {}),
+    ...(failedAccountKeys ? { failedAccountKeys } : {}),
   };
   return {
     startAt: new Date(probeAt),
@@ -113,6 +134,18 @@ export function planCredentialHold(input: {
   };
 }
 
+/**
+ * Pure. Whether `accountId` may claim past this task's floor: the task is
+ * held for a runner's own login, the hold is active, and this account's login
+ * is not one that failed during it. The claim's `startAt` gate
+ * (`claim-candidate-where.ts`) is the SQL form of this.
+ */
+export function holdPassesAccount(context: unknown, accountId: string): boolean {
+  const h = readCredentialHold(context);
+  if (!h || h.releasedAt || !h.credentialKey.startsWith(RUNNER_LOGIN_KEY_PREFIX)) return false;
+  return !(h.failedAccountKeys ?? [h.credentialKey]).includes(`${RUNNER_LOGIN_KEY_PREFIX}${accountId}`);
+}
+
 /** Pure. The context a release leaves: the hold stays as history, marked released. */
 export function releasedHoldContext(context: Record<string, unknown>, now: string, by: string): Record<string, unknown> {
   const h = readCredentialHold(context);
@@ -124,6 +157,11 @@ export function releasedHoldContext(context: Record<string, unknown>, now: strin
 export function taskRecoverySentence(context: unknown, formatTime: (iso: string) => string = iso => iso.slice(11, 16)): string | null {
   const h = readCredentialHold(context);
   if (!h || h.releasedAt) return null;
+  if (h.credentialKey.startsWith(RUNNER_LOGIN_KEY_PREFIX)) {
+    return h.exhausted
+      ? `Waiting for another runner, or for ${h.label} to be reconnected; the operator has been told.`
+      : `Waiting for a healthy credential (${h.label}) or another runner; Buildd retries at ${formatTime(h.probeAt)}.`;
+  }
   if (h.exhausted) return `Waiting for ${h.label} to be reconnected; the operator has been told.`;
   return `Waiting for a healthy credential (${h.label}); Buildd retries at ${formatTime(h.probeAt)}.`;
 }
@@ -214,6 +252,8 @@ export async function holdTaskForCredential(input: {
     .returning({ id: tasks.id });
   if (!updated?.length) return null;
   if (input.ownerAttempt && !(await input.ownerAttempt.requeue())) return null;
+  // A runner-login hold is claimable by other runners now; wake them.
+  if (plan.hold.credentialKey.startsWith(RUNNER_LOGIN_KEY_PREFIX)) await wakeTask(input.taskId, 'task.requeued');
   // An exhausted hold waits for a release, not a clock.
   if (!plan.hold.exhausted) await wakeTask(input.taskId, 'task.requeued', { notBefore: plan.startAt });
   return plan.hold;

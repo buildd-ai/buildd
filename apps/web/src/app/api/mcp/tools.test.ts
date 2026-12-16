@@ -277,14 +277,18 @@ describe('listMcpTools — group tools', () => {
   // platform default model per tier, a platform-admin action whose typed
   // selector names five sub-actions. Measured 6.35k admin after folding its
   // purpose line into the model-tiers part; the task-token surface is unchanged.
-  it('keeps the whole groups surface under the 6.4k spec budget', () => {
+  // Raised to 6.5k / 5.3k for workspaceId on recall and learn (task b5dfdc4f):
+  // a multi-workspace connection refuses both without it, and agents could not
+  // find where it went. +~93, half paid back by trimming recall id and learn
+  // scope text; measured 6.45k admin / 5.26k task token.
+  it('keeps the whole groups surface under the 6.5k spec budget', () => {
     const all = tools({ accountLevel: 'admin', isSensitive: false, surface: 'groups' });
-    expect(all.reduce((s, t) => s + estTokens(t), 0)).toBeLessThan(6400);
+    expect(all.reduce((s, t) => s + estTokens(t), 0)).toBeLessThan(6500);
   });
 
-  it('keeps a runner worker session (task token) under 5.2k tokens', () => {
+  it('keeps a runner worker session (task token) under 5.3k tokens', () => {
     const all = tools({ accountLevel: 'worker', isSensitive: false, surface: 'groups', principal: 'task_token' });
-    expect(all.reduce((s, t) => s + estTokens(t), 0)).toBeLessThan(5200);
+    expect(all.reduce((s, t) => s + estTokens(t), 0)).toBeLessThan(5300);
   });
 
   it('names the rare actions on one More: line per group, and keeps them callable', () => {

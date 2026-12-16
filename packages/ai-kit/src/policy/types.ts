@@ -24,6 +24,28 @@ export type { KitProvider, KitTier, PlanEffort };
 export const POLICY_SURFACES = ['chat', 'coding'] as const;
 export type PolicySurface = (typeof POLICY_SURFACES)[number];
 
+/**
+ * How the caller pays for the model, which decides what is callable at all.
+ *
+ * - `api`: pay-per-token with the app's own provider key. Every provider.
+ * - `subscription`: a seat login on the caller's machine (Claude Code's
+ *   `claude login`, Codex's ChatGPT login). Only the CLI runtimes can use it,
+ *   so the providers are `anthropic` (Claude Code) and `openai-codex` (Codex),
+ *   and the models are what the seat's catalog accepts, which is not the API's
+ *   list. A seat also has walls (session and weekly limits), so a subscription
+ *   answer is an ordered chain: `fallbacks` are tried, in order, when the
+ *   route before them is walled.
+ *
+ * buildd's runner `authType` corresponds (`oauth` is a seat): its claims ask
+ * with `subscription` when the run spends the runner's own login
+ * (apps/web/src/app/api/workers/claim/claim-billing.ts).
+ */
+export const POLICY_BILLINGS = ['api', 'subscription'] as const;
+export type PolicyBilling = (typeof POLICY_BILLINGS)[number];
+
+/** The providers a subscription route may name: the seat-backed CLI runtimes. */
+export const SUBSCRIPTION_PROVIDERS = ['anthropic', 'openai-codex'] as const satisfies readonly PolicyProvider[];
+
 export const POLICY_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const satisfies readonly PlanEffort[];
 
 /**
@@ -96,6 +118,25 @@ export interface PolicyExperiment {
   signal?: OutcomeSignal;
 }
 
+/** An app/workspace-scoped chain for one tier, subscription billing only. */
+export interface SubscriptionOverride {
+  match: PolicyScope;
+  tier: KitTier;
+  /** Tried in order; at least one. */
+  routes: PolicyRoute[];
+}
+
+/**
+ * The subscription mapping: per tier, an ordered chain of seat-backed routes.
+ * Resolution, first match wins: an override for the caller's app/workspace
+ * (workspace > app), then `tiers[tier]`, then `DEFAULT_SUBSCRIPTION_POLICY`.
+ * Experiments do not apply: a seat's walls make a split unreadable.
+ */
+export interface SubscriptionPolicy {
+  tiers: Partial<Record<KitTier, PolicyRoute[]>>;
+  overrides?: SubscriptionOverride[];
+}
+
 /**
  * A model policy. Resolution, first match wins:
  *
@@ -114,6 +155,12 @@ export interface ModelPolicy {
   surfaces?: Partial<Record<PolicySurface, Partial<Record<KitTier, PolicyRoute>>>>;
   overrides?: PolicyOverride[];
   experiments?: PolicyExperiment[];
+  /**
+   * What `billing: 'subscription'` requests resolve against (see
+   * `SubscriptionPolicy`). Unset: `DEFAULT_SUBSCRIPTION_POLICY`. The fields
+   * above are the `api` mapping and never answer a subscription request.
+   */
+  subscription?: SubscriptionPolicy;
 }
 
 // ── Resolve: the wire protocol ──────────────────────────────────────────────
@@ -128,6 +175,8 @@ export interface PolicyRequest {
   /** Free attribution / scoping label, `[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}`. */
   app?: string;
   workspaceId?: string;
+  /** How the caller pays. Default `api`. */
+  billing?: PolicyBilling;
 }
 
 /** Which layer answered. `cached` / `fallback` mean the remote policy did not. */
@@ -156,6 +205,14 @@ export interface PolicyDecision {
   tier: KitTier;
   source: DecisionSource;
   experiment?: DecisionExperiment;
+  /** Echoes the request's billing. Set by every service that knows the field; absent means `api`. */
+  billing?: PolicyBilling;
+  /**
+   * Subscription only: the rest of the chain, in order, after the primary
+   * route above. The caller moves to the next one when the one before is
+   * walled or out of budget before it did any work.
+   */
+  fallbacks?: PolicyRoute[];
 }
 
 // ── Outcomes: typed observations, no generic quality score ──────────────────

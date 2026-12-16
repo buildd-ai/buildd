@@ -19,16 +19,26 @@ mock.module('@buildd/core/db/schema', () => ({
   accounts: { teamId: 'teamId', createdAt: 'createdAt' },
 }));
 mock.module('drizzle-orm', () => ({ eq: (a: unknown, b: unknown) => ({ a, b }) }));
+// Today's real spend per account comes from worker rows, not accounts.totalCost
+// (which nothing writes). Fixtures carry it as `spent`.
+const daySpendReads: string[][] = [];
+mock.module('@/lib/account-day-spend', () => ({
+  getRealDaySpendByAccount: async (ids: string[]) => {
+    daySpendReads.push(ids);
+    return new Map(teamAccounts.filter(a => ids.includes(a.id)).map(a => [a.id, a.spent ?? 0]));
+  },
+}));
 
 const { createPacingProbe } = await import('./pacing-stall');
 
 const apiAccount = (over: Record<string, unknown> = {}) => ({
   id: 'a1', teamId: 'team-1', seatId: null, authType: 'api',
-  totalCost: 96, maxCostPerDay: 100, ...over,
+  totalCost: 0, spent: 96, maxCostPerDay: 100, ...over,
 });
 
 beforeEach(() => {
   teamAccounts = [];
+  daySpendReads.length = 0;
 });
 
 describe('createPacingProbe', () => {
@@ -52,11 +62,31 @@ describe('createPacingProbe', () => {
     expect(r!.pct).toBeCloseTo(0.96, 2);
   });
 
+  // Regression: pressure read accounts.totalCost, which nothing writes.
+  it('reads pressure from today\'s real spend, not accounts.totalCost', async () => {
+    teamAccounts = [apiAccount({ totalCost: 100, spent: 0 })];
+    const r = await createPacingProbe().check({ teamId: 'team-1', priority: 0, kind: null, explicitModel: null });
+    expect(r).toBeNull();
+    expect(daySpendReads).toEqual([['a1']]);
+  });
+
+  it('reads spend only for API accounts with a daily cap, in one read', async () => {
+    teamAccounts = [
+      apiAccount({ id: 'a1', spent: 10 }),
+      apiAccount({ id: 'a2', spent: 97 }),
+      apiAccount({ id: 'a3', maxCostPerDay: null }),
+      { id: 'a4', teamId: 'team-1', authType: 'oauth', totalCost: 0, maxCostPerDay: 100 },
+    ];
+    const r = await createPacingProbe().check({ teamId: 'team-1', priority: 0, kind: null, explicitModel: null });
+    expect(r!.pct).toBeCloseTo(0.97, 2);
+    expect(daySpendReads).toEqual([['a1', 'a2']]);
+  });
+
   it('declines for a task carrying an explicit model, whatever the pressure', async () => {
     // The router returns explicit_override before the pause gate, so such a
     // task is never actually paced — reporting it as paced would misattribute
     // the most common re-queued-task stall to spend.
-    teamAccounts = [apiAccount({ totalCost: 100 })];
+    teamAccounts = [apiAccount({ spent: 100 })];
 
     const r = await createPacingProbe().check({
       teamId: 'team-1', priority: 0, kind: null, explicitModel: 'claude-opus-4-6',
@@ -66,7 +96,7 @@ describe('createPacingProbe', () => {
   });
 
   it('declines above priority 0, which the router downshifts rather than pauses', async () => {
-    teamAccounts = [apiAccount({ totalCost: 100 })];
+    teamAccounts = [apiAccount({ spent: 100 })];
 
     const r = await createPacingProbe().check({
       teamId: 'team-1', priority: 8, kind: null, explicitModel: null,
@@ -76,7 +106,7 @@ describe('createPacingProbe', () => {
   });
 
   it('declines for coordination work, which the router exempts from the pause', async () => {
-    teamAccounts = [apiAccount({ totalCost: 100 })];
+    teamAccounts = [apiAccount({ spent: 100 })];
 
     const r = await createPacingProbe().check({
       teamId: 'team-1', priority: 0, kind: 'coordination', explicitModel: null,
@@ -86,7 +116,7 @@ describe('createPacingProbe', () => {
   });
 
   it('declines when pressure is below the pause threshold', async () => {
-    teamAccounts = [apiAccount({ totalCost: 10 })];
+    teamAccounts = [apiAccount({ spent: 10 })];
 
     const r = await createPacingProbe().check({
       teamId: 'team-1', priority: 0, kind: null, explicitModel: null,
@@ -96,7 +126,7 @@ describe('createPacingProbe', () => {
   });
 
   it('declines without a team, since a provider window is team-scoped at minimum', async () => {
-    teamAccounts = [apiAccount({ totalCost: 100 })];
+    teamAccounts = [apiAccount({ spent: 100 })];
 
     const r = await createPacingProbe().check({
       teamId: null, priority: 0, kind: null, explicitModel: null,
@@ -119,7 +149,7 @@ describe('createPacingProbe', () => {
     // tasks.kind is plain text — its $type<> is compile-time only — and the
     // router indexes BASELINE[kind] directly, so an unknown value would throw
     // out of the probe and break the whole sweep.
-    teamAccounts = [apiAccount({ totalCost: 100 })];
+    teamAccounts = [apiAccount({ spent: 100 })];
 
     const r = await createPacingProbe().check({
       teamId: 'team-1', priority: 0, kind: 'not-a-real-kind', explicitModel: null,

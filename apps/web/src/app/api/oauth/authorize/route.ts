@@ -34,8 +34,15 @@ import { sqlWhere } from '@buildd/core/db/relational-sql';
 
 export const dynamic = 'force-dynamic';
 
-function redirectWithError(redirectUri: string, error: string, state?: string | null, status?: number) {
+// RFC 9207: every authorization response names the issuer that produced it.
+function authorizationResponseUrl(redirectUri: string): URL {
   const url = new URL(redirectUri);
+  url.searchParams.set('iss', getIssuer());
+  return url;
+}
+
+function redirectWithError(redirectUri: string, error: string, state?: string | null, status?: number) {
+  const url = authorizationResponseUrl(redirectUri);
   url.searchParams.set('error', error);
   if (state) url.searchParams.set('state', state);
   // 303 after a POST so the browser follows with a GET, not a re-POST.
@@ -373,7 +380,7 @@ export async function POST(req: NextRequest) {
     scope: p.scope ?? null,
   });
 
-  const cbUrl = new URL(redirectUri);
+  const cbUrl = authorizationResponseUrl(redirectUri);
   cbUrl.searchParams.set('code', code);
   if (p.state) cbUrl.searchParams.set('state', p.state);
 
@@ -517,7 +524,7 @@ async function accountConsentPost(args: {
     scope: grantedScopeString(check.scopes, check.actsAs),
   });
 
-  const cbUrl = new URL(redirectUri);
+  const cbUrl = authorizationResponseUrl(redirectUri);
   cbUrl.searchParams.set('code', code);
   if (p.state) cbUrl.searchParams.set('state', p.state);
   return new NextResponse(

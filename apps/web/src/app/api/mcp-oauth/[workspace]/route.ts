@@ -57,7 +57,7 @@ import { scheduleActiveDay } from '@/lib/active-days';
 import { INTERACTIVE_SESSION_HEADER, signInteractiveSession } from '@/lib/interactive-session';
 import { resolveSelfOrigin, selfOriginUnconfiguredResponse } from '@/lib/self-origin';
 import { getIssuer } from '@/lib/oauth/config';
-import { LEGACY_ENDPOINT_NOTICE, deprecationHeaders } from '@/lib/mcp-grant-session';
+import { LEGACY_ENDPOINT_NOTICE, boundWorkspaceMismatch, deprecationHeaders } from '@/lib/mcp-grant-session';
 import { getMemoryStoreForTeam as getMemoryClientForTeam } from '@/lib/memory-helper';
 import { isUuid } from '@/lib/uuid';
 import { resolveLinkedDocsWorkspaces } from '@/lib/linked-knowledge';
@@ -280,6 +280,11 @@ ${LEGACY_ENDPOINT_NOTICE}`,
         // No multi-workspace guard here (unlike /api/mcp): this endpoint pins the
         // workspace in its URL path and the JWT claim is checked against it, so
         // the workspace can never be ambiguous.
+        // The schema offers workspaceId; here it can only name the pinned one.
+        if (typeof args?.workspaceId === 'string' && args.workspaceId.trim()) {
+          const mismatch = await boundWorkspaceMismatch(args.workspaceId, workspaceId);
+          if (mismatch) return mismatch;
+        }
         const memCtx = { ...ctx, project, isSensitive, ...(linkedDocsWorkspaceIds.length > 0 ? { linkedDocsWorkspaceIds } : {}), ...(codeAccessRefusal ? { codeAccessRefusal } : {}) };
         const memArgs = (args || {}) as Record<string, unknown>;
         return name === 'recall'

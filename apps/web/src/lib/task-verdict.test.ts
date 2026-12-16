@@ -364,3 +364,22 @@ describe('completed task with an open PR: who is the next actor', () => {
     expect(v).toMatchObject({ state: 'in_progress', headline: 'Approved · queued to land behind PR #5657' });
   });
 });
+
+// A review or CI fix that completed with the PR head where it started pushed
+// nothing: it is a failed attempt, never the PR's checks or "Done".
+describe('a fix attempt that made no change', () => {
+  const noChange = { kind: 'fix_head_unchanged' as const, detail: "Reported success, but PR #12's head is still aaaaaaa, the commit this fix started from: it pushed nothing." };
+
+  it('reads as failed with the record as the cause, whatever its PR shows', () => {
+    const v = deriveTaskVerdict(input({ pr: { ...PR, lifecycle: 'ci_green' }, checks: [], mismatch: [noChange] }))!;
+    expect(v.state).toBe('failed');
+    expect(v.headline).toBe('Made no change');
+    expect(v.cause).toBe(noChange.detail);
+    expect(v.causeKey).toBe('failed:no_change');
+  });
+
+  it('a live worker still reads as in progress', () => {
+    const v = deriveTaskVerdict(input({ live: { status: 'running', waitingForInput: false }, mismatch: [noChange] }))!;
+    expect(v.state).toBe('in_progress');
+  });
+});

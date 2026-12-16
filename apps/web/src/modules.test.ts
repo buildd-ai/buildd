@@ -98,6 +98,7 @@ describe('composition root', () => {
       'reviews:merge-review-telemetry',
       'reviews:supersession-detect-on-close',
       'reviews:supersession-rescan-on-merge',
+      'reviews:branch-matches-base-on-close',
       'reviews:supersession-reconcile-on-close',
       'reviews:dead-pr-shutdown',
       // A merged PR's surface files are recorded so rendering never reads them from GitHub.
@@ -106,8 +107,8 @@ describe('composition root', () => {
       'health-quality:failure-incident-recovery-on-pr-closed',
       'jev-decisions:verdict-on-close',
     ]);
-    expect(byEvent('pr.close_delivered')).toEqual(['jev-decisions:merge-readiness-outcome', 'reviews:pr-activity-on-close', 'reviews:review-callback-on-close', 'reviews:branch-retire-on-close']);
-    expect(byEvent('sweep.pr_hourly')).toEqual(['jev-decisions:merge-readiness-outcome-sweep', 'jev-decisions:escalation-dispatch-sweep', 'reviews:superseded-refresh-sweep', 'reviews:orphan-pr-sweep', 'reviews:branch-retire-sweep']);
+    expect(byEvent('pr.close_delivered')).toEqual(['jev-decisions:merge-readiness-outcome', 'reviews:pr-activity-on-close', 'reviews:review-status-on-close', 'reviews:review-callback-on-close', 'reviews:branch-retire-on-close']);
+    expect(byEvent('sweep.pr_hourly')).toEqual(['jev-decisions:merge-readiness-outcome-sweep', 'jev-decisions:escalation-dispatch-sweep', 'reviews:superseded-refresh-sweep', 'reviews:orphan-pr-sweep', 'reviews:fix-waiting-runner-sweep', 'reviews:branch-retire-sweep']);
     expect(byEvent('pr.red_check_unclassified')).toEqual(['jev-decisions:red-check-cause-judgement']);
     expect(byEvent('pr.review_submitted')).toEqual(['reviews:capture-review-feedback', 'reviews:github-verdict-mission-note']);
     expect(byEvent('pr.review_comment_created')).toEqual(['reviews:capture-review-comment']);
@@ -118,7 +119,7 @@ describe('composition root', () => {
     expect(byEvent('pr.ci_failed')).toEqual(['notifications:ledger-pr-ci-failed', 'reviews:ci-failure-retry', 'jev-decisions:verdict-on-ci-failed']);
     expect(byEvent('pr.ci_passed')).toEqual(['missions:loop-advance-on-ci-green', 'jev-decisions:verdict-on-ci-passed']);
     // The push is noted on the PR before a reviewer is re-dispatched.
-    expect(byEvent('pr.synchronized')).toEqual(['reviews:pr-activity-changes-pushed', 'reviews:reviewer-redispatch-on-push', 'reviews:spec-checks-on-push', 'jev-decisions:verdict-on-push']);
+    expect(byEvent('pr.synchronized')).toEqual(['reviews:branch-matches-base-on-push', 'reviews:pr-activity-changes-pushed', 'reviews:reviewer-redispatch-on-push', 'reviews:spec-checks-on-push', 'jev-decisions:verdict-on-push']);
   });
 
   it('completion policies: exactly one per core-declared slot, in core\'s order', () => {

@@ -11,7 +11,7 @@
  * - learn: explicit supersedes honored, upsert semantics (save via memoryClient)
  */
 import { describe, it, expect } from 'bun:test';
-import { handleRecallAction, handleLearnAction, CORPORA, parseCorpora, recallToolDefinition } from '../mcp-tools';
+import { handleRecallAction, handleLearnAction, CORPORA, parseCorpora, recallToolDefinition, learnToolDefinition } from '../mcp-tools';
 import type { KnowledgeStore, QueryResult } from '../knowledge-store/types';
 
 const WS_ID   = 'aaaa0000-0000-0000-0000-000000000000';
@@ -713,6 +713,19 @@ describe('recall — scope validation', () => {
     const arrayItemEnum = schema.oneOf[1].items.enum;
     expect(stringEnum).toEqual([...CORPORA]);
     expect(arrayItemEnum).toEqual([...CORPORA]);
+  });
+
+  it('recall and learn declare an optional workspaceId and say what it takes', () => {
+    for (const def of [recallToolDefinition, learnToolDefinition]) {
+      const prop = (def.inputSchema.properties as Record<string, { type?: string; description?: string }>).workspaceId;
+      expect({ tool: def.name, prop }).toEqual({
+        tool: def.name,
+        prop: { type: 'string', description: "Workspace name, owner/repo, or UUID, e.g. 'notes-app'. Required on multi-workspace connections." },
+      });
+      expect(((def.inputSchema as { required?: string[] }).required ?? []).includes('workspaceId')).toBe(false);
+    }
+    // recall is the first call an agent makes; its description says so up front.
+    expect(recallToolDefinition.description).toContain('workspaceId');
   });
 
   it('parseCorpora accepts every value in CORPORA', () => {

@@ -19,6 +19,7 @@ import { INTERACTIVE_RUNNER, INTERACTIVE_SESSION_HEADER, UNVERIFIED_INTERACTIVE_
 import { INTERACTIVE_CLAIM_SESSION_KEY, INTERACTIVE_CLAIM_USER_KEY } from '@/lib/interactive-worker-liveness';
 import { claimingUserId } from '@/lib/worker-owner';
 import { getAccountWorkspacePermissions } from '@/lib/account-workspace-cache';
+import { getAccountRealDaySpendUsd } from '@/lib/account-day-spend';
 import { triggerEvent, channels, events } from '@/lib/pusher';
 import { isStorageConfigured, generateDownloadUrl } from '@/lib/storage';
 import { cleanupStaleWorkers } from '@/lib/stale-workers';
@@ -29,7 +30,7 @@ import { jsonResponse } from '@/lib/api-response';
 import { notifyTeam } from '@/lib/notify';
 import { resolveCodexApiKey } from '@/lib/codex-api-key';
 import { hasOpenAiApiKey } from '@/lib/openai-credential';
-import { hasOpenAiCompatibleAgentEndpoint } from '@buildd/core/agent-endpoint';
+import { hasOpenAiCompatibleAgentEndpoint, resolveAgentModelRoute } from '@buildd/core/agent-endpoint';
 import { resolveEffectiveModel } from '@buildd/core/model-router';
 import { PENDING_MODEL_CHANGE_KEY } from '@/lib/live-model-change';
 import { settleInPlaceResumeAtClaim } from '@/lib/in-place-resume-policy';
@@ -134,6 +135,7 @@ import {
   type PersonalCredentialDecision,
 } from './personal-credential-injection';
 import { resolveClaudeModelRoute, routeUsesOauthSeat, type ClaudeModelRoute } from './claude-model-route';
+import { claimBilling, codexRunsOnOwnLogin } from './claim-billing';
 import { applyWallFallbackCredentials, type WallFallbackPlan } from './wall-fallback-injection';
 import { loadWallFallbackSetting, resolveTeamWallFallback, teamWallCover, type TeamWallFallback } from '@/lib/provider-wall-fallback';
 import { heldForWall, isSubscriptionPinned, wallFallbackRoute, WALL_FALLBACK_CONTEXT_KEY, type WallFallbackSetting } from '@buildd/core/wall-fallback';
@@ -538,14 +540,19 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // An `api` account's spend today, read once (one aggregate over its real
+  // worker rows) for the daily cost gate here and the router's budget pressure
+  // below. `accounts.totalCost` is never written, so it cannot be the source.
+  const dailyCostCap = account.authType === 'api' && account.maxCostPerDay
+    ? parseFloat(account.maxCostPerDay.toString())
+    : 0;
+  const spentTodayUsd = dailyCostCap > 0 ? await getAccountRealDaySpendUsd(account.id) : 0;
+
   // Auth-type specific checks
   if (account.authType === 'api') {
-    if (
-      account.maxCostPerDay &&
-      parseFloat(account.totalCost.toString()) >= parseFloat(account.maxCostPerDay.toString())
-    ) {
+    if (dailyCostCap > 0 && spentTodayUsd >= dailyCostCap) {
       return NextResponse.json(
-        accountLimitRefusal({ code: 'daily_cost_limit', limit: account.maxCostPerDay, current: account.totalCost }),
+        accountLimitRefusal({ code: 'daily_cost_limit', limit: account.maxCostPerDay, current: spentTodayUsd.toFixed(2) }),
         { status: 429 }
       );
     }
@@ -1104,9 +1111,7 @@ export async function POST(req: NextRequest) {
 
   // Compute router inputs once per claim request. The router is pure; the
   // signals below feed its budget-pressure and spike-detection gates.
-  const dailyBudgetPct = account.authType === 'api' && account.maxCostPerDay
-    ? Math.min(1, parseFloat(account.totalCost.toString()) / parseFloat(account.maxCostPerDay.toString()))
-    : 0;
+  const dailyBudgetPct = dailyCostCap > 0 ? Math.min(1, spentTodayUsd / dailyCostCap) : 0;
 
   const tenMinAgo = new Date(now.getTime() - 10 * 60 * 1000);
   const recentClaims = await db
@@ -2315,6 +2320,65 @@ export async function POST(req: NextRequest) {
     let guardTier: RegistryTier = tierForModelId(routingDecision.model);
     const modelRejections: Omit<DispatchModelRejection, 'fallback'>[] = [];
     const runnerCliVersion = body.environment?.claudeCliVersion;
+    // The credential-policy decision below, read once: billing needs to know
+    // whether the requester's own key replaces the runner's login.
+    let credentialDecisionP: ReturnType<typeof decidePersonalCredential> | null = null;
+    const personalCredentialFor = () => (credentialDecisionP ??= decidePersonalCredential({
+      task: task as any,
+      teamId: taskTeamId!,
+      workspaceId: task.workspaceId,
+      accountId: account.id,
+      runnerFeatures: body.runnerFeatures,
+      cloud: cloudExecutor,
+      interactive: !!interactiveSession,
+    }, personalCredentialDeps));
+    // How this run pays for its model (./claim-billing): a seat login resolves
+    // the tier against the subscription chain, everything else as before.
+    // The backend is final here, so the chain's order (Claude, then Codex) is
+    // already applied by the failover above.
+    const taskBackend: 'claude' | 'codex' = (task as any).backend === 'codex' ? 'codex' : 'claude';
+    // The Coding policy, read once: billing needs to know whether it pins the
+    // run to the machine login; the gate below acts on the same read.
+    let codingPolicyP: ReturnType<typeof loadCodingPolicyFor> | null = null;
+    const codingPolicyForTask = () => (codingPolicyP ??= loadCodingPolicyFor({ teamId: taskTeamId!, workspaceId: task.workspaceId, userId: lazyRequester(task) }));
+    const billing = await claimBilling({
+      authType: account.authType,
+      cloudExecutor,
+      runsOnCallersSeat,
+      backend: taskBackend,
+      wallFallback: wallFallbackPlans.has(task.id),
+      personalKey: async () => {
+        if (!taskTeamId) return { personal: false, runnerLocalAllowed: true };
+        const d = await personalCredentialFor();
+        return d.kind === 'personal'
+          ? { personal: true, runnerLocalAllowed: d.marker.runnerLocalAllowed !== false }
+          : { personal: false, runnerLocalAllowed: true };
+      },
+      nativeOnly: async () => {
+        if (!taskTeamId) return false;
+        const policy = await codingPolicyForTask();
+        if (!policy.restricted) return false;
+        const verdict = decideCodingPolicy({
+          policy,
+          backend: taskBackend,
+          claudeRoute: taskBackend === 'codex' ? null : await claudeRouteFor(taskTeamId, task.workspaceId),
+          cloud: cloudExecutor,
+        });
+        return verdict.kind === 'allow' && verdict.source === 'runner_native';
+      },
+      claudeRoute: () => claudeRouteFor(taskTeamId, task.workspaceId),
+      codexOnOwnLogin: async (nativeOnly) => codexRunsOnOwnLogin({
+        runnerHasCodexBackend,
+        capabilities,
+        nativeOnly,
+        // The runner's own OPENAI_BASE_URL points Codex somewhere of its choosing: not known to be the seat.
+        machineBaseUrl: body.codexBaseUrlOverride === true,
+        // Same test as ./agent-endpoint-injection: attached only when it wins the ranking.
+        teamEndpoint: runnerSupportsEndpointForCapabilityCheck && !!taskTeamId && !!process.env.ENCRYPTION_KEY
+          && (await resolveAgentModelRoute({ teamId: taskTeamId, workspaceId: task.workspaceId, accountId: account.id, backend: 'codex' }))?.winner === 'endpoint',
+      }),
+    });
+    const tierOpts = { billing, backend: taskBackend };
     const dispatchCatalog = await getCachedOpenRouterCatalog();
     // Central certification (model-certification.ts): floors learned by the
     // probe, so a model certified after this build shipped is served and gated
@@ -2392,6 +2456,7 @@ export async function POST(req: NextRequest) {
           task.workspaceId,
           'agent',
           runnerCliVersion,
+          tierOpts,
         );
         resolvedModel = entry.model;
         resolvedTierMeta = { tier: derivedTier, provider: entry.provider, source: entry.source, ...(entry.policy ? { policy: entry.policy } : {}) };
@@ -2402,7 +2467,7 @@ export async function POST(req: NextRequest) {
         if (experimentDraw) {
           const treatment = await applyModelRoutingTreatment(experimentDraw, {
             controlModel: entry.model, routerReason: routingDecision.reason, taskTier, backend: task.backend,
-            resolveTier: (t) => resolveTierEntry(t, taskTeamId, task.workspaceId, 'agent'),
+            resolveTier: (t) => resolveTierEntry(t, taskTeamId, task.workspaceId, 'agent', null, tierOpts),
             clientCanServe: clientCanServe('routing_experiment'),
           });
           if (treatment && (!tierWithin(treatment.tier, ceiling.max) || !withinCeiling(treatment.model))) {
@@ -2420,7 +2485,9 @@ export async function POST(req: NextRequest) {
         // unless the team has a split pool on this tier and the task is
         // eligible. A task in the model-routing experiment serves the
         // incumbent: one experiment per unit. Never throws, never defers.
-        poolDraw = await drawAgentPoolArm({
+        // Not on a seat claim: pool arms are api-priced challengers, and the
+        // policy runs no experiments on seats (a wall makes a split unreadable).
+        poolDraw = billing === 'subscription' ? null : await drawAgentPoolArm({
           teamId: taskTeamId, tier: derivedTier, task: task as any,
           workspace: task.workspace as any, workspaceOverride: entry.source === 'workspace',
           explicitModel: explicit, roleModel, budgetPressure: dailyBudgetPct,
@@ -2440,7 +2507,7 @@ export async function POST(req: NextRequest) {
       } else {
         // No team, so no registry: the policy's default layer still answers,
         // rather than handing the runner a bare router alias to interpret.
-        const entry = await resolveTierEntry(derivedTier, null, task.workspaceId, 'agent', runnerCliVersion);
+        const entry = await resolveTierEntry(derivedTier, null, task.workspaceId, 'agent', runnerCliVersion, tierOpts);
         resolvedModel = entry.model;
         resolvedTierMeta = { tier: derivedTier, provider: entry.provider, source: entry.source, ...(entry.policy ? { policy: entry.policy } : {}) };
         modelSource = tierModelSource(entry.source);
@@ -2459,7 +2526,7 @@ export async function POST(req: NextRequest) {
       let fallbacks = tierEntryModel ? [tierEntryModel] : [];
       if (!tierEntryModel && taskTeamId && !checkDispatchModel(resolvedModel, dispatchCatalog, certifications).ok) {
         // A rejected pin: fall back to the workspace default for its family.
-        const entry = await resolveTierEntry(guardTier, taskTeamId, task.workspaceId, 'agent', runnerCliVersion);
+        const entry = await resolveTierEntry(guardTier, taskTeamId, task.workspaceId, 'agent', runnerCliVersion, tierOpts);
         fallbacks = [{ model: entry.model, source: tierModelSource(entry.source) }];
         resolvedTierMeta = { tier: guardTier, provider: entry.provider, source: entry.source, ...(entry.policy ? { policy: entry.policy } : {}) };
       }
@@ -2555,7 +2622,7 @@ export async function POST(req: NextRequest) {
     if (taskTeamId) {
       let codingPolicy;
       try {
-        codingPolicy = await loadCodingPolicyFor({ teamId: taskTeamId, workspaceId: task.workspaceId, userId: lazyRequester(task) });
+        codingPolicy = await codingPolicyForTask();
       } catch (err) {
         console.error(`[claim] task ${task.id}: coding policy unreadable, holding the task`, err);
         deferTask(task, 'provider_not_allowed', { code: 'policy_unavailable' });
@@ -2582,15 +2649,7 @@ export async function POST(req: NextRequest) {
     // one is held here, before a worker exists, with the reason named. The
     // backend is final by now (failover and provider toggles ran above).
     if (taskTeamId) {
-      const credentialDecision = await decidePersonalCredential({
-        task: task as any,
-        teamId: taskTeamId,
-        workspaceId: task.workspaceId,
-        accountId: account.id,
-        runnerFeatures: body.runnerFeatures,
-        cloud: cloudExecutor,
-        interactive: !!interactiveSession,
-      }, personalCredentialDeps);
+      const credentialDecision = await personalCredentialFor();
       if (credentialDecision.kind === 'refuse') {
         deferTask(task, 'no_personal_credential', { ...credentialDecision.detail });
         continue;

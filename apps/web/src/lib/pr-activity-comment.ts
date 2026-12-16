@@ -73,6 +73,8 @@ export type PrActivityKind =
   | 'ci_exhausted'
   | 'fix_started'
   | 'fix_ended'
+  | 'fix_no_change'
+  | 'fix_waiting_runner'
   | 'fix_superseded_by_approval'
   | 'changes_pushed'
   | 'review_superseded_by_merge'
@@ -83,13 +85,16 @@ export type PrActivityKind =
   | 'release_amended'
   | 'merged'
   | 'closed_unmerged'
+  | 'branch_matches_base'
   // Kernel-rendered kinds (docs/specs/workflow-state-kernel.md §12.1).
   | 'push_pending'
   | 'push_undeliverable'
   | 'composition_verified'
   | 'composition_delta_approved'
   | 'blocked_on_trunk'
-  | 'trunk_recovered';
+  | 'trunk_recovered'
+  // The head branch carries another open PR's commits (lib/pr-stacked.ts).
+  | 'stacked_on';
 
 export interface PrActivityEntry {
   kind: PrActivityKind;
@@ -119,6 +124,15 @@ export interface PrActivityEntry {
   taskTitle?: string | null;
   /** Any other link (CI run, commit). */
   url?: string | null;
+  /**
+   * `fix_ended` only: why a failed run ended, in a few words
+   * (`safeFailureReason`: a known cause or failure class, never raw error text).
+   */
+  reason?: string | null;
+  /** `fix_ended` only: the run failed before its agent did any work. */
+  beforeStart?: boolean | null;
+  /** `fix_waiting_runner` only: ISO time the fix task was queued. */
+  since?: string | null;
   /** ISO timestamp. Defaults to now. */
   at?: string;
 }
@@ -158,12 +172,39 @@ interface Rendered {
   urlLabel?: string;
   /** Not a state change — never becomes the header on its own. */
   aside?: boolean;
+  /** The label already spells out `detail`; the row does not append it again. */
+  ownsDetail?: boolean;
 }
 
 /** Running facts the timeline has established by the time it reaches an entry. */
 interface Story {
   /** The newest fix iteration seen so far. */
   fix: { iteration: number | null; maxIterations: number | null } | null;
+  /** The entry kind that queued the newest fix, for "CI fix N of M queued". */
+  queuedBy?: PrActivityKind | null;
+  /**
+   * Claims (`fix_started`) seen per fix iteration. A second claim of the same
+   * iteration is a rerun and says so, so the counter never silently repeats.
+   */
+  runs?: Record<string, number>;
+  /** How the newest fix run ended, for the rerun's header. */
+  lastEnd?: { detail: string | null; reason: string | null; beforeStart: boolean } | null;
+}
+
+function iterationKey(fix: { iteration: number | null } | null | undefined): string {
+  return fix?.iteration != null ? String(fix.iteration) : '?';
+}
+
+/** Which run of its fix iteration the newest claim was (1 for the first). */
+function runOf(story: Story): number {
+  return story.runs?.[iterationKey(story.fix)] ?? 1;
+}
+
+/** `failed: timed out`, `failed before starting: runner environment`, or just the outcome. */
+function endedText(e: { detail?: string | null; reason?: string | null; beforeStart?: boolean | null }): string | null {
+  if (!e.detail) return null;
+  const outcome = e.detail === 'failed' && e.beforeStart ? 'failed before starting' : e.detail;
+  return e.reason ? `${outcome}: ${e.reason}` : outcome;
 }
 
 function fixText(e: { iteration?: number | null; maxIterations?: number | null } | null | undefined): string {
@@ -193,7 +234,7 @@ function fixTaskHeadline(e: { taskTitle?: string | null }): string | null {
  * The status vocabulary. Every label here is listed in the style guide — add
  * one there first.
  */
-function present(e: NormalizedEntry, story: Story): Rendered {
+function present(e: NormalizedEntry, story: Story, timezone: string = DEFAULT_TIMEZONE): Rendered {
   switch (e.kind) {
     case 'review_queued':
       // Written when a reviewer task is filed. Nothing is running until a
@@ -248,6 +289,16 @@ function present(e: NormalizedEntry, story: Story): Rendered {
       // one state allowed to say buildd is changing the branch.
       const fixEntry = hasIteration(e) ? e : story.fix;
       const title = e.taskTitle ? displayTitle(e.taskTitle).title : null;
+      const run = runOf(story);
+      if (run > 1) {
+        // The same fix claimed again: a rerun, not a new "Fixing · fix 1 of 3".
+        const prev = story.lastEnd ? endedText(story.lastEnd) : null;
+        return {
+          tone: 'working',
+          label: `Retrying ${fixText(fixEntry)} · run ${run}`,
+          headline: `Retrying ${fixText(fixEntry)} · ${prev ? `previous run ${prev}` : `run ${run}`}`,
+        };
+      }
       return {
         tone: 'working',
         label: `Fixing · ${fixText(fixEntry)}`,
@@ -259,11 +310,36 @@ function present(e: NormalizedEntry, story: Story): Rendered {
       // it. A completed fix hands over to CI; a new red result appends
       // `ci_fixing` / `ci_exhausted` after this. `detail` carries a non-clean
       // outcome ("failed", "cancelled").
+      // `reason` and `beforeStart` say why a failed run ended; a rerun's end
+      // carries its run number so two ended lines never read the same.
       const fix = capitalize(fixText(hasIteration(e) ? e : story.fix));
-      return e.detail
-        // The row appends `detail` itself; the header does not, so name it there.
-        ? { tone: 'waiting', label: `${fix} ended`, headline: `${fix} ended · ${e.detail}` }
-        : { tone: 'waiting', label: `${fix} finished`, status: 'waiting for checks' };
+      const run = runOf(story);
+      const runText = run > 1 ? ` · run ${run}` : '';
+      const ended = endedText(e);
+      return ended
+        // The row appends the outcome itself; the header does not, so name it there.
+        ? { tone: 'waiting', label: `${fix} ended${runText}`, headline: `${fix} ended${runText} · ${ended}` }
+        : { tone: 'waiting', label: `${fix} finished${runText}`, status: 'waiting for checks' };
+    }
+    case 'fix_no_change': {
+      // The fix task completed with the PR head where it started: it pushed
+      // nothing, so no check will run. `note` carries the agent's own summary.
+      // What follows (the next fix queued, or a person) is its own entry.
+      const fix = capitalize(fixText(hasIteration(e) ? e : story.fix));
+      return { tone: 'waiting', label: `${fix} made no change`, noteLabel: 'Agent summary' };
+    }
+    case 'fix_waiting_runner': {
+      // Written by the maintenance sweep when a queued fix has sat unclaimed past
+      // a threshold. Still queued: nothing runs, so no spinner.
+      const fixEntry = hasIteration(e) ? e : story.fix;
+      const since = e.since && Number.isFinite(new Date(e.since).getTime()) ? ` since ${formatStamp(e.since, timezone)}` : '';
+      return {
+        tone: 'waiting',
+        label: `${capitalize(fixText(fixEntry))} still queued · waiting for a runner`,
+        headline: fixTaskHeadline(e)
+          ?? (story.queuedBy === 'ci_fixing' ? `CI ${fixText(fixEntry)} queued` : `${capitalize(fixText(fixEntry))} queued`),
+        status: `waiting for a runner${since}`,
+      };
     }
     case 'changes_pushed': {
       const sha = e.sha ? `\`${e.sha}\`` : null;
@@ -312,6 +388,11 @@ function present(e: NormalizedEntry, story: Story): Rendered {
       return { tone: 'done', label: 'Merged' };
     case 'closed_unmerged':
       return { tone: 'ended', label: 'Closed without merging' };
+    case 'branch_matches_base':
+      // A push left the head with no diff against the base (GitHub then closes the PR).
+      // `detail` carries "PR closed by GitHub · last good head `abc1234`"; the restore
+      // command lives in the alert comment (lib/pr-activity-branch-matches-base.ts).
+      return { tone: 'human', label: 'Branch now matches its base', status: 'needs a human', noteLabel: 'Restore' };
     case 'push_pending':
       // A fix attempt ended but GitHub's head never moved: no review is owed yet.
       return { tone: 'waiting', label: `${capitalize(fixText(hasIteration(e) ? e : story.fix))} not on GitHub yet`, status: 'waiting for the push' };
@@ -327,16 +408,23 @@ function present(e: NormalizedEntry, story: Story): Rendered {
       return { tone: 'waiting', label: 'Blocked on a red base branch', status: 'CI retries paused until the base is green' };
     case 'trunk_recovered':
       return { tone: 'done', label: 'Base branch green again', status: 'resuming' };
+    case 'stacked_on':
+      // `detail` is the other PR(s), "#N". A fact about the branch, not a state.
+      return { tone: 'plain', label: `Stacked on ${e.detail ?? 'another open PR'}`, ownsDetail: true, noteLabel: 'What to do', aside: true };
   }
 }
 
 function advance(story: Story, e: PrActivityEntry): Story {
   if (e.kind === 'review_changes_requested' || e.kind === 'ci_fixing' || e.kind === 'migration_collision_fixing' || e.kind === 'fix_started' || e.kind === 'human_applied_recommendation') {
-    return {
-      fix: hasIteration(e)
-        ? { iteration: e.iteration ?? null, maxIterations: e.maxIterations ?? null }
-        : story.fix ?? { iteration: null, maxIterations: null },
-    };
+    const fix = hasIteration(e)
+      ? { iteration: e.iteration ?? null, maxIterations: e.maxIterations ?? null }
+      : story.fix ?? { iteration: null, maxIterations: null };
+    if (e.kind !== 'fix_started') return { ...story, fix, queuedBy: e.kind };
+    const key = iterationKey(fix);
+    return { ...story, fix, runs: { ...story.runs, [key]: (story.runs?.[key] ?? 0) + 1 } };
+  }
+  if (e.kind === 'fix_ended') {
+    return { ...story, lastEnd: { detail: e.detail ?? null, reason: e.reason ?? null, beforeStart: e.beforeStart === true } };
   }
   return story;
 }
@@ -353,12 +441,26 @@ function normalize(entry: PrActivityEntry): NormalizedEntry {
   if (entry.taskUrl != null) out.taskUrl = entry.taskUrl;
   if (entry.taskTitle != null) out.taskTitle = entry.taskTitle;
   if (entry.url != null) out.url = entry.url;
+  if (entry.reason != null && entry.reason.trim()) out.reason = clip(entry.reason.trim(), MAX_DETAIL_CHARS);
+  if (entry.beforeStart === true) out.beforeStart = true;
+  if (entry.since != null) out.since = entry.since;
   // Legacy callers put everything in `detail`. Treat anything long as a note.
   if (out.detail && out.detail.length > MAX_DETAIL_CHARS) {
     out.note = out.note ? `${out.detail}\n\n${out.note}` : clip(out.detail, MAX_NOTE_CHARS);
     delete out.detail;
   }
   return out;
+}
+
+/** A timeline row's visible budget (pr-activity-comment.STYLE.md, Length). */
+const MAX_ROW_CHARS = 64;
+
+/** Clip a row's trailing detail so the visible row stays inside `MAX_ROW_CHARS`. */
+function fitRow(detail: string | null, prefix: string, linkText: string): string | null {
+  if (!detail) return null;
+  const visible = (s: string) => s.replace(/\]\([^)]*\)/g, ']').length;
+  const room = MAX_ROW_CHARS - visible(prefix) - visible(linkText) - ' · '.length;
+  return detail.length <= room ? detail : clip(detail, Math.max(room, 8));
 }
 
 function clip(s: string, max: number): string {
@@ -459,7 +561,7 @@ export function renderPrActivityComment(
     return [ACTIVITY_COMMENT_MARKER, line, ...tail(kept)].join('\n');
   }
 
-  let story: Story = { fix: null };
+  let story: Story = { fix: null, runs: {} };
   const rows: string[] = [];
   const seenTasks = new Set<string>();
   let head: { entry: NormalizedEntry; p: Rendered } | null = null;
@@ -476,13 +578,19 @@ export function renderPrActivityComment(
   const lastPushIdx = kept.map((x) => x.kind).lastIndexOf('changes_pushed');
   for (const [i, e] of kept.entries()) {
     story = advance(story, e);
-    const p = present(e, story);
+    const p = present(e, story, timezone);
     if (!p.aside || !head) head = { entry: e, p };
 
     const moot = i < lastPushIdx && QUEUED_FIX_KINDS.has(e.kind);
-    const detail = [e.detail, moot ? `superseded by the push at${kept[lastPushIdx].sha ? ` \`${kept[lastPushIdx].sha}\`` : ' a later head'}` : null]
+    const prefix = `- \`${formatOffset(start!, e.at)}\` ${rowGlyph(p.tone)}${p.label}`;
+    const linkText = links(e, p, seenTasks);
+    const ownDetail = e.kind === 'fix_ended'
+      // A failure reason is clipped to what the row has room for; the header has it whole.
+      ? fitRow(endedText(e), prefix, linkText)
+      : e.detail;
+    const detail = [p.ownsDetail ? null : ownDetail, moot ? `superseded by the push at${kept[lastPushIdx].sha ? ` \`${kept[lastPushIdx].sha}\`` : ' a later head'}` : null]
       .filter(Boolean).map((d) => ` · ${d}`).join('');
-    rows.push(`- \`${formatOffset(start!, e.at)}\` ${rowGlyph(p.tone)}${p.label}${detail}${links(e, p, seenTasks)}`);
+    rows.push(`${prefix}${detail}${linkText}`);
     if (e.note) {
       const body = escapeNote(e.note).split('\n').map((l) => (l ? `  ${l}` : '')).join('\n');
       rows.push(`  <details><summary>${p.noteLabel ?? 'Details'}</summary>`, '', body, '', '  </details>');
@@ -572,10 +680,12 @@ const KNOWN_KINDS: ReadonlySet<string> = new Set<PrActivityKind>([
   'review_queued', 'reviewing', 'review_approved', 'review_approved_awaiting_human', 'review_changes_requested',
   'review_escalated', 'review_failed', 'lede_corrected', 'copy_review', 'human_review_required', 'ci_fixing',
   'migration_collision_fixing',
-  'ci_exhausted', 'fix_started', 'fix_ended', 'fix_superseded_by_approval', 'changes_pushed',
+  'ci_exhausted', 'fix_started', 'fix_ended', 'fix_no_change', 'fix_waiting_runner', 'fix_superseded_by_approval', 'changes_pushed',
   'review_superseded_by_merge', 'work_superseded',
   'human_applied_recommendation', 'human_override_merge', 'fix_pr_opened', 'release_amended', 'merged', 'closed_unmerged',
+  'branch_matches_base',
   'push_pending', 'push_undeliverable', 'composition_verified', 'composition_delta_approved', 'blocked_on_trunk', 'trunk_recovered',
+  'stacked_on',
 ]);
 
 /** A webhook redelivery of the newest entry — same kind and the same facts. */
@@ -584,7 +694,8 @@ function sameEntry(a: PrActivityEntry, b: PrActivityEntry): boolean {
     a.kind === b.kind &&
     (a.detail ?? null) === (b.detail ?? null) &&
     (a.iteration ?? null) === (b.iteration ?? null) &&
-    (a.sha ?? null) === (b.sha ?? null)
+    (a.sha ?? null) === (b.sha ?? null) &&
+    (a.reason ?? null) === (b.reason ?? null)
   );
 }
 
@@ -686,6 +797,11 @@ async function findActivityComment(
  *
  * `workspaceId` selects the wall clock: timestamps render in the owning team's
  * timezone. Omit it and the comment stamps in UTC.
+ *
+ * `oncePerKind` keeps one row of the entry's kind: a later write replaces the
+ * newest row of that kind in place (keeping its time) instead of appending, and
+ * an identical one changes nothing — for a fact re-read on every push
+ * (`stacked_on`) that must not stack a row per push.
  */
 export async function appendPrActivity(params: {
   installationId: number;
@@ -694,9 +810,10 @@ export async function appendPrActivity(params: {
   entry: PrActivityEntry;
   onlyIfPresent?: boolean;
   updateKind?: PrActivityKind;
+  oncePerKind?: boolean;
   workspaceId?: string | null;
 }): Promise<AppendResult> {
-  const { installationId, repoFullName, prNumber, entry, onlyIfPresent, updateKind, workspaceId } = params;
+  const { installationId, repoFullName, prNumber, entry, onlyIfPresent, updateKind, oncePerKind, workspaceId } = params;
   const diverted = await divertIfKernelOwned({ repoFullName, prNumber, entry, workspaceId });
   if (diverted) return { action: 'diverted', deliveryId: diverted };
   try {
@@ -708,12 +825,19 @@ export async function appendPrActivity(params: {
     if (existing) {
       const entries = parsePrActivityState(existing.body);
       const last = entries[entries.length - 1];
-      if (last && sameEntry(normalize(last), next)) {
+      const sameKindIdx = oncePerKind ? entries.map((e) => e.kind).lastIndexOf(next.kind) : -1;
+      if (sameKindIdx < 0 && last && sameEntry(normalize(last), next)) {
         return { action: 'unchanged', commentId: existing.id };
       }
       // If updateKind is specified, find and update that entry instead of appending
       let updated = entries;
-      if (updateKind) {
+      if (sameKindIdx >= 0) {
+        const prior = normalize(entries[sameKindIdx]!);
+        if (sameEntry(prior, next) && (prior.note ?? null) === (next.note ?? null)) {
+          return { action: 'unchanged', commentId: existing.id };
+        }
+        updated = entries.map((e, i) => (i === sameKindIdx ? { ...next, at: prior.at } : e));
+      } else if (updateKind) {
         updated = entries.map((e) => (e.kind === updateKind ? { ...e, ...next } : e));
       } else {
         updated = [...entries, next];

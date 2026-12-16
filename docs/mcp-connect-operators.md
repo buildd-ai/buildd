@@ -127,9 +127,9 @@ the host. Use this checklist on a deployment you are about to ship.
 - **The connector UI.** Where you paste the address, whether "advanced" OAuth
   settings exist, and what the host shows after sign-in.
 - **How the client registers.** Hosts register with dynamic client registration
-  today. A host may prefer client ID metadata documents (CIMD) when an
-  authorization server advertises support; buildd does not, so the host should
-  fall back to registration. Some hosts register once per connector, others once
+  today. buildd advertises client ID metadata documents (CIMD), so a host that
+  prefers them uses its HTTPS URL as `client_id`; a host that registers falls
+  back to dynamic registration, which remains supported but is the deprecated path. Some hosts register once per connector, others once
   per user or per add, so the number of registered clients is not ours to choose.
 - **Which scopes it asks for.** A hosted connector usually requests the
   advertised scopes, so it gets an **agent** connection. buildd cannot make a host
@@ -224,8 +224,12 @@ WHERE workspace_id IS NOT NULL AND revoked_at IS NULL AND expires_at > now();
 
 ## Limitations and known issues
 
-- CIMD is not implemented. It needs an SSRF-safe fetch and cache, redirect
-  checks against the fetched document, and an origin display on the consent page.
+- Dynamic client registration (`POST /api/oauth/register`) is deprecated in
+  favour of CIMD. It stays until hosts have moved, so do not remove it yet.
+- CIMD is implemented (`apps/web/src/lib/oauth/client-metadata-document.ts`).
+  The fetch is fenced (HTTPS, public addresses only, no redirects, short
+  timeout), the document's redirect URIs are checked, and results are cached
+  for five minutes.
 - Registration is open, as MCP clients need. Only ChatGPT (`chatgpt.com`) and
   Claude (`claude.ai`, `claude.com`) are shown as verified, by their https
   redirect host; every other app shows its self-declared name and return host.

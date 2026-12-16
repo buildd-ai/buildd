@@ -105,6 +105,17 @@ describe('persistTaskEvidence', () => {
     expect(writtenPatch()?.evidence.ciChecks[0].name).toBe('unit');
   });
 
+  // The no-change mark is written by the completion route (lib/fix-no-change.ts);
+  // a later evidence write that has mismatches of its own keeps it.
+  it('keeps a fix_head_unchanged mismatch already on the result', async () => {
+    const kept = { kind: 'fix_head_unchanged', detail: 'it pushed nothing' };
+    taskRow = { ...taskRow!, status: 'completed', result: { summary: 'Fixed it', files: 1, added: 2, removed: 0, prNumber: 5, mismatch: [kept] } };
+    await persistTaskEvidence('task-1', 'worker-1', {
+      fetchChecks: async () => [{ name: 'unit', state: 'failed', url: 'https://x/job/1' }],
+    });
+    expect(writtenPatch()?.mismatch.map((m: Row) => m.kind)).toEqual(['success_with_red_check', 'fix_head_unchanged']);
+  });
+
   it('writes nothing for a clean run', async () => {
     taskRow = { ...taskRow!, status: 'completed', result: { summary: 'Fixed it', files: 2, added: 5, removed: 1, prNumber: 5 } };
     const out = await persistTaskEvidence('task-1', 'worker-1', {

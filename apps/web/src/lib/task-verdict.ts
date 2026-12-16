@@ -322,6 +322,20 @@ export function deriveTaskVerdict(input: VerdictInput): TaskVerdict | null {
     };
   }
 
+  // 4b. A fix attempt that completed with the PR head where it started pushed
+  // nothing: a failed attempt, not the PR's state and never "Done".
+  const noChange = input.taskStatus === 'completed' ? (input.mismatch ?? []).find(m => m.kind === 'fix_head_unchanged') : undefined;
+  if (noChange) {
+    return {
+      ...base,
+      state: 'failed',
+      headline: 'Made no change',
+      cause: noChange.detail,
+      actions: [link('See what happened', '#task-evidence', 'quiet', false)],
+      causeKey: 'failed:no_change',
+    };
+  }
+
   // 5. An open (or closed) PR: the PR's state decides, never the summary.
   if (pr && (input.taskStatus === 'completed' || input.taskStatus === 'in_progress' || input.taskStatus === 'assigned')) {
     if (pr.lifecycle === 'closed') {

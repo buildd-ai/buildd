@@ -1301,6 +1301,27 @@ describe('POST /api/github/pr', () => {
           expect(opened()).toBe(false);
         });
 
+        it('names the open PR the foreign commits belong to when the head was cut from its branch', async () => {
+          mockWorkersFindFirst.mockResolvedValue(interactiveWorker(claimed));
+          mockWorkersFindMany.mockReturnValue([]);
+          const linked = (sha: string, parent: string, date: string) => ({ sha, parents: [{ sha: parent }], commit: { message: `work ${sha}`, author: { date } } });
+          mockGithubApi.mockImplementation((_i: number, path: string) => {
+            if (path.includes('/compare/')) return Promise.resolve({ commits: [linked('aaaaaaa1', 'base', '2026-10-01T00:00:00Z'), linked('bbbbbbb2', 'aaaaaaa1', '2026-10-20T13:00:00Z')] });
+            if (path.includes('/pulls?state=open')) return Promise.resolve([{ number: 77, state: 'open', head: { sha: 'aaaaaaa1', ref: 'other-task' }, base: { ref: 'dev' } }]);
+            if (path.includes('/pulls?head=')) return Promise.resolve([]);
+            return Promise.resolve(created);
+          });
+
+          const res = await post({ head: CUSTOM });
+
+          expect(res.status).toBe(400);
+          const data = await res.json();
+          expect(data.code).toBe('scope_foreign_commits');
+          expect(data.error).toContain('belong to open PR #77');
+          expect(data.stackedOn).toEqual([{ number: 77, commits: ['aaaaaaa1'] }]);
+          expect(opened()).toBe(false);
+        });
+
         it('a recorded scopeOverride with a reason opens it anyway', async () => {
           mockWorkersFindFirst.mockResolvedValue(interactiveWorker(claimed));
           mockWorkersFindMany.mockReturnValue([]);

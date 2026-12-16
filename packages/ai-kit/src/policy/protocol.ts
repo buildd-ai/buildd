@@ -13,7 +13,7 @@
 
 import {
   CODING_ONLY_SIGNALS, DECISION_SOURCES, EXPERIMENT_MODES, KIT_TIERS, OUTCOME_SIGNALS,
-  POLICY_EFFORTS, POLICY_PROVIDERS, POLICY_SURFACES, TRUSTWORTHY_SIGNALS,
+  POLICY_BILLINGS, POLICY_EFFORTS, POLICY_PROVIDERS, POLICY_SURFACES, SUBSCRIPTION_PROVIDERS, TRUSTWORTHY_SIGNALS,
   type DecisionExperiment, type ModelPolicy, type OutcomeReport, type PolicyDecision,
   type PolicyObservation, type PolicyRequest, type PolicyRoute, type PolicyScope, type PolicySurface,
 } from './types';
@@ -82,7 +82,7 @@ export function toBuilddSurface(surface: PolicySurface): 'agent' | 'chat' {
 
 // ── Requests ────────────────────────────────────────────────────────────────
 
-const REQUEST_KEYS = ['surface', 'tier', 'app', 'workspaceId'] as const;
+const REQUEST_KEYS = ['surface', 'tier', 'app', 'workspaceId', 'billing'] as const;
 
 export function parsePolicyRequest(body: unknown): Parsed<PolicyRequest> {
   if (!isObject(body)) return { ok: false, error: 'request: expected a JSON object' };
@@ -101,6 +101,10 @@ export function parsePolicyRequest(body: unknown): Parsed<PolicyRequest> {
   if (body.workspaceId !== undefined) {
     if (typeof body.workspaceId !== 'string' || !ID_RE.test(body.workspaceId)) return { ok: false, error: 'request: workspaceId must be a short id string' };
     out.workspaceId = body.workspaceId;
+  }
+  if (body.billing !== undefined) {
+    if (!includes(POLICY_BILLINGS, body.billing)) return { ok: false, error: `request: billing must be one of ${POLICY_BILLINGS.join(', ')}` };
+    out.billing = body.billing;
   }
   return { ok: true, value: out };
 }
@@ -142,6 +146,52 @@ function checkTierMap(v: unknown, where: string, errors: string[]): void {
   }
 }
 
+const MAX_CHAIN = 8;
+
+/** A subscription chain: 1..8 routes, each on a seat-backed provider. */
+function checkChain(v: unknown, where: string, errors: string[]): void {
+  if (!Array.isArray(v) || v.length === 0 || v.length > MAX_CHAIN) {
+    errors.push(`${where}: expected 1 to ${MAX_CHAIN} routes, tried in order`);
+    return;
+  }
+  const seen = new Set<string>();
+  v.forEach((route, i) => {
+    const r = parseRoute(route, `${where}[${i}]`);
+    if (!r.ok) { errors.push(r.error); return; }
+    if (!includes(SUBSCRIPTION_PROVIDERS, r.value.provider)) {
+      errors.push(`${where}[${i}].provider must be one of ${SUBSCRIPTION_PROVIDERS.join(', ')} (a subscription is a seat login, not an API key)`);
+    }
+    const key = `${r.value.provider}\u0000${r.value.model}\u0000${r.value.effort ?? ''}`;
+    if (seen.has(key)) errors.push(`${where}[${i}] repeats an earlier route; a walled route is not retried`);
+    seen.add(key);
+  });
+}
+
+function checkSubscription(v: unknown, where: string, errors: string[]): void {
+  if (!isObject(v)) { errors.push(`${where}: expected { tiers, overrides? }`); return; }
+  const x = strictKeys(v, ['tiers', 'overrides'], where);
+  if (x) errors.push(x);
+  if (!isObject(v.tiers)) errors.push(`${where}.tiers: expected a map of tier → routes`);
+  else {
+    for (const [tier, chain] of Object.entries(v.tiers)) {
+      if (!includes(KIT_TIERS, tier)) { errors.push(`${where}.tiers: unknown tier ${tier}`); continue; }
+      checkChain(chain, `${where}.tiers.${tier}`, errors);
+    }
+  }
+  if (v.overrides !== undefined) {
+    if (!Array.isArray(v.overrides)) { errors.push(`${where}.overrides: expected an array`); return; }
+    v.overrides.forEach((o, i) => {
+      const w = `${where}.overrides[${i}]`;
+      if (!isObject(o)) { errors.push(`${w}: expected an object`); return; }
+      const ox = strictKeys(o, ['match', 'tier', 'routes'], w);
+      if (ox) errors.push(ox);
+      checkScope(o.match, `${w}.match`, true, errors);
+      if (!includes(KIT_TIERS, o.tier)) errors.push(`${w}.tier must be one of ${KIT_TIERS.join(', ')}`);
+      checkChain(o.routes, `${w}.routes`, errors);
+    });
+  }
+}
+
 /**
  * Check a policy document. Everything wrong is reported at once, so an
  * operator fixes a document in one pass. A policy that fails validation is
@@ -150,7 +200,7 @@ function checkTierMap(v: unknown, where: string, errors: string[]): void {
 export function validateModelPolicy(doc: unknown): { ok: true; policy: ModelPolicy } | { ok: false; errors: string[] } {
   const errors: string[] = [];
   if (!isObject(doc)) return { ok: false, errors: ['policy: expected a JSON object'] };
-  const extra = strictKeys(doc, ['version', 'tiers', 'surfaces', 'overrides', 'experiments'], 'policy');
+  const extra = strictKeys(doc, ['version', 'tiers', 'surfaces', 'overrides', 'experiments', 'subscription'], 'policy');
   if (extra) errors.push(extra);
   if (typeof doc.version !== 'string' || !doc.version || doc.version.length > 64) errors.push('policy.version must be a non-empty string (≤64)');
   checkTierMap(doc.tiers, 'policy.tiers', errors);
@@ -192,6 +242,8 @@ export function validateModelPolicy(doc: unknown): { ok: true; policy: ModelPoli
       doc.experiments.forEach((e, i) => checkExperiment(e, `policy.experiments[${i}]`, keys, errors));
     }
   }
+
+  if (doc.subscription !== undefined) checkSubscription(doc.subscription, 'policy.subscription', errors);
 
   return errors.length ? { ok: false, errors } : { ok: true, policy: doc as unknown as ModelPolicy };
 }
@@ -283,6 +335,34 @@ export function parsePolicyDecision(body: unknown): Parsed<PolicyDecision> {
       out.experiment = experiment;
     }
   }
+  if (body.billing !== undefined) {
+    if (!includes(POLICY_BILLINGS, body.billing)) return { ok: false, error: 'decision.billing is invalid' };
+    out.billing = body.billing;
+  }
+  if (out.billing === 'subscription') {
+    // A seat can only call seat runtimes, and experiments do not apply to one.
+    delete out.experiment;
+    if (!includes(SUBSCRIPTION_PROVIDERS, out.provider)) return { ok: false, error: `decision.provider: a subscription route is one of ${SUBSCRIPTION_PROVIDERS.join(', ')}` };
+    const fallbacks: PolicyRoute[] = [];
+    const routeKey = (r: PolicyRoute) => `${r.provider}\u0000${r.model}\u0000${r.effort ?? ''}`;
+    const seen = new Set([routeKey(route.value)]);
+    if (body.fallbacks !== undefined) {
+      if (!Array.isArray(body.fallbacks) || body.fallbacks.length >= MAX_CHAIN) return { ok: false, error: 'decision.fallbacks must be a short list of routes' };
+      for (let i = 0; i < body.fallbacks.length; i++) {
+        const f = body.fallbacks[i];
+        if (!isObject(f)) return { ok: false, error: `decision.fallbacks[${i}]: expected a route` };
+        // Rebuilt from known fields, like the primary route: unknown fields are dropped.
+        const r = parseRoute({ provider: f.provider, model: f.model, ...(f.effort != null ? { effort: f.effort } : {}) }, `decision.fallbacks[${i}]`);
+        if (!r.ok) return r;
+        if (!includes(SUBSCRIPTION_PROVIDERS, r.value.provider)) return { ok: false, error: `decision.fallbacks[${i}].provider: a subscription route is one of ${SUBSCRIPTION_PROVIDERS.join(', ')}` };
+        if (seen.has(routeKey(r.value))) return { ok: false, error: `decision.fallbacks[${i}] repeats an earlier route` };
+        seen.add(routeKey(r.value));
+        fallbacks.push(r.value);
+      }
+    }
+    out.fallbacks = fallbacks;
+  }
+  // An api decision has no chain: any fallbacks are dropped.
   return { ok: true, value: out };
 }
 
