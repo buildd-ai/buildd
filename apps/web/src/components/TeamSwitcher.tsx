@@ -39,7 +39,10 @@ export function TeamSwitcher({ teams, currentTeamId }: { teams: Team[]; currentT
   // is what #1821 left behind when it hid the label below 640px to fix overflow;
   // overflow is now handled by truncation instead.
   return (
-    <div ref={ref} className="relative min-w-0">
+    // flex: a <button> sizes to its content, so in a block wrapper it overflowed
+    // however far the wrapper shrank (at 320px the chevron met the top bar's "+").
+    // As a flex item it shrinks with the wrapper and the name truncates instead.
+    <div ref={ref} className="relative flex min-w-0">
       {/* Disclosure, not an ARIA menu (the items are plain buttons reached with
           Tab). Escape closes it and refocuses the trigger. */}
       <button
