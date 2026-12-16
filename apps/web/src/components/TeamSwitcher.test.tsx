@@ -28,6 +28,19 @@ describe('TeamSwitcher', () => {
     expect(html).toMatch(/max-w-\[\d+px\]/);
   });
 
+  it('lets the trigger shrink with its wrapper, so the name truncates before the chevron reaches the next control', () => {
+    // A <button> sizes to its content, so inside a plain block wrapper it kept
+    // its full width however far the wrapper shrank: at 320px the chevron sat
+    // flush against the top bar's "+" button and the name never truncated.
+    // As a flex item of its wrapper (min-w-0 on both), it shrinks and the span truncates.
+    const html = renderToStaticMarkup(<TeamSwitcher teams={TEAMS} currentTeamId="t1" />);
+    const wrapper = html.match(/^<div[^>]*>/)?.[0] ?? '';
+    expect(wrapper).toMatch(/class="[^"]*\bflex\b[^"]*"/);
+    expect(wrapper).toContain('min-w-0');
+    const button = html.match(/<button[^>]*>/)?.[0] ?? '';
+    expect(button).toContain('min-w-0');
+  });
+
   it('shows a single team as plain visible text with no dropdown', () => {
     const html = renderToStaticMarkup(<TeamSwitcher teams={[TEAMS[0]]} currentTeamId="t1" />);
     expect(html).toContain('Cue');
