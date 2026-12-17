@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Mobile: team switcher truncates instead of touching the + New button at 320px (#6312)
+- Kernel: the kernel-floor alert names the steps that failed (#6310)
+
 ## [0.416.0] - 2026-12-15
 
 ### Added
