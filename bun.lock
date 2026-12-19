@@ -107,7 +107,7 @@
         "@buildd/shared": "workspace:*",
         "@buildd/spec-contract": "workspace:*",
         "@buildd/workflow-kernel": "workspace:*",
-        "@cedar-policy/cedar-wasm": "4.15.0",
+        "@cedar-policy/cedar-wasm": "4.16.0",
         "@modelcontextprotocol/sdk": "^1.26.0",
         "@neondatabase/serverless": "^1.0.0",
         "@openrouter/ai-sdk-provider": "^3.1.0",
@@ -428,7 +428,7 @@
 
     "@buildd/workflow-kernel": ["@buildd/workflow-kernel@workspace:packages/workflow-kernel"],
 
-    "@cedar-policy/cedar-wasm": ["@cedar-policy/cedar-wasm@4.15.0", "", {}, "sha512-j/5dIUzaEy9MsCOGiFewmeptRTmS3lrnZSYIZlPKw6123725oLHFkIaxVSNJXkmxLNcOT/uMLYQl94RYf4i2og=="],
+    "@cedar-policy/cedar-wasm": ["@cedar-policy/cedar-wasm@4.16.0", "", {}, "sha512-YB4WP/ei3EMRKhUjVOj6mzbxm2vp0kf/qr5gp8CebhCvsl5o+HWTNNkJ/KsvrnAmmN2e8oNpQvhK46W5z/vHEg=="],
 
     "@cfworker/json-schema": ["@cfworker/json-schema@4.1.1", "", {}, "sha512-gAmrUZSGtKc3AiBL71iNWxDsyUC5uMaKKGdvzYsBoTW/xi42JQHl7eKV2OYzCUqvc+D2RCcf7EXY2iCyFIk6og=="],
 
