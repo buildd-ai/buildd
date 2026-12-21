@@ -1,10 +1,37 @@
 # Claude Agent SDK Ecosystem Research
 
-**Last updated**: 2026-12-14
-**Previous scan**: 2026-12-07
-**Current SDK version in Buildd**: `^0.3.341` (apps/runner, bun.lock resolves 0.3.341; npm `latest` 0.3.346, `next` 0.3.347, 5 behind). Not declared in packages/core.
+**Last updated**: 2026-12-21
+**Previous scan**: 2026-12-14
+**Current SDK version in Buildd**: `^0.3.351` (apps/runner, bun.lock resolves 0.3.351; npm `latest` 0.3.353, `next` 0.3.354, 2 behind). Not declared in packages/core.
 
 > **Note**: For SDK feature details and integration status, see [sdk-reference/](sdk-reference/).
+
+---
+
+## Dec 21 scan (Dec 15 – Dec 21)
+
+TypeScript SDK 0.3.348–0.3.354 (npm `latest` 0.3.353 Dec 18, `next` 0.3.354 Dec 21). Source: SDK CHANGELOG + npm publish times. Community repos not re-scanned. Buildd pin ^0.3.351 (lock 0.3.351): the Dec 14 bump recommendation was applied. The peer swap to `@modelcontextprotocol/server` has NOT shipped: 0.3.354 still peers `@modelcontextprotocol/sdk ^1.29.0`.
+
+| Version | Change |
+|---------|--------|
+| 0.3.353 | `result` no longer empty when reply switches to a fallback model; whitespace-only `systemPrompt`/`prompt` no longer 400s every turn; `interrupt()` now ends a running Bash command / MCP wait; PreToolUse-deferred calls get a `tool_result` "not run"; `SubagentStop` hooks can block `SubagentHandback` subagents; `setMcpServers()` stale-tool fixes; `auto` mode shows Claude the block rules and `disallowedTools` patterns; `openBlockers` on TaskUpdate result |
+| 0.3.352 | `result` now holds the whole final reply, not just the last text block (or nothing after thinking); resumed sessions no longer lose earlier turns; `SESSION_NOT_FOUND` code on rename/tag/deleteSession; subagents stopped by `TaskStop`/`maxBudgetUsd` no longer told the user refused; `setMcpServers()` rejects empty `type`; `subscriptionType` shows "Claude subscription" for unknown plans |
+| 0.3.349 | `query()`/`startup()`/`prewarm()` **copy options at call time** (later mutation of `mcpServers`/`agents`/settings not sent); already-aborted `abortController` starts no process; `setMcpServers()` returns per-server errors instead of ending the session; commands starting with long `sleep` run and background at timeout; `CLAUDE_CONFIG_DIR` sessions refuse cross-config inbound messages unless `crossSessionInbound: 'accept'` |
+| 0.3.348 | `attachments` on `UserPromptSubmitHookInput`; `usage_limit` (`rate_limit_type`, `resets_at`) on `SDKAPIRetryMessage` under `CLAUDE_CODE_RETRY_WATCHDOG`; AskUserQuestion `replied_in_chat` waits up to 10s |
+| 0.3.350, 0.3.351, 0.3.354 | parity-only (0.3.354 changelog not yet published at scan time) |
+
+### Relevance to Buildd
+- `result` fixes (0.3.352/0.3.353) improve the runner's summary capture; any workaround that falls back to last assistant text can be revisited.
+- `interrupt()` now reliably ends Bash/MCP waits: helps runner stop/abort paths.
+- Options-copy semantics (0.3.349): confirm the runner never mutates `mcpServers`/`agents` after calling `query()` expecting it to take effect (use `setMcpServers()`).
+- `usage_limit` on API-retry messages is a clean signal for plan-wall handling of `oauth` runners without parsing error text.
+- The `acceptEdits` + `mv` canUseTool check from Dec 14 remains unverified.
+
+### Recommendations
+1. Bump to ^0.3.353 (low): result/interrupt fixes, no breaking changes seen. Low risk.
+2. Surface `SDKAPIRetryMessage.usage_limit` in the runner's rate-limit handling. Low-medium.
+3. Audit post-`query()` mutation of option objects (0.3.349). Low.
+4. Still open: `acceptEdits`/`mv` headless check; `settingsDelivery: 'initialize'`; v2 MCP peer swap watch.
 
 ---
 
