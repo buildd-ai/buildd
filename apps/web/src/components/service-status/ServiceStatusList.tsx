@@ -50,14 +50,19 @@ function StatusRow({ status: s, showWork }: { status: ServiceStatus; showWork: b
 }
 
 /** The status list. Renders nothing when there is nothing to say. */
-export function ServiceStatusList({ statuses, showWork = true, title = 'Service status' }: { statuses: readonly ServiceStatus[]; showWork?: boolean; title?: string }) {
+export function ServiceStatusList({ statuses, showWork = true, title = 'Service status', bare = false }: { statuses: readonly ServiceStatus[]; showWork?: boolean; title?: string; bare?: boolean }) {
   if (statuses.length === 0) return null;
+  const list = (
+    <ul className="border-t border-border-default">
+      {statuses.map(s => <StatusRow key={s.key} status={s} showWork={showWork} />)}
+    </ul>
+  );
+  // `bare`: no caption, for a page whose own first line already says "status".
+  if (bare) return <div data-testid="service-status" className="mb-4">{list}</div>;
   return (
     <div data-testid="service-status" className="mb-6">
       <Section title={title}>
-        <ul className="border-t border-border-default">
-          {statuses.map(s => <StatusRow key={s.key} status={s} showWork={showWork} />)}
-        </ul>
+        {list}
       </Section>
     </div>
   );
