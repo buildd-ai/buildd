@@ -94,7 +94,12 @@ export default function MobilePageHeader({
     <>
       {/* A page's create action portals in here (MobileTopBarAction); empty, it takes no gap. */}
       <div id={MOBILE_TOP_BAR_ACTION_ID} className="flex items-center empty:hidden" />
-      {showSwitcher && !phoneHome && <WorkspaceSwitcher workspaces={workspaces} teamName={currentTeam?.name ?? null} />}
+      {/* Under 360px, when the page has a create action, the picker gives way first so the team name stays readable. */}
+      {showSwitcher && !phoneHome && (
+        <div className={`flex items-center [#${MOBILE_TOP_BAR_ACTION_ID}:not(:empty)+&]:max-[359px]:hidden`}>
+          <WorkspaceSwitcher workspaces={workspaces} teamName={currentTeam?.name ?? null} />
+        </div>
+      )}
       <UserAvatarMenu userInitial={userInitial} direction="down" active={isAccountRoute(pathname)} />
     </>
   );
