@@ -96,7 +96,7 @@ export default function MobilePageHeader({
       <div id={MOBILE_TOP_BAR_ACTION_ID} className="flex items-center empty:hidden" />
       {/* Under 360px, when the page has a create action, the picker gives way first so the team name stays readable. */}
       {showSwitcher && !phoneHome && (
-        <div className={`flex items-center [#${MOBILE_TOP_BAR_ACTION_ID}:not(:empty)+&]:max-[359px]:hidden`}>
+        <div className="flex items-center [#mobile-top-bar-action:not(:empty)+&]:max-[359px]:hidden">
           <WorkspaceSwitcher workspaces={workspaces} teamName={currentTeam?.name ?? null} />
         </div>
       )}

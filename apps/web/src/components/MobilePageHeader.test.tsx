@@ -178,3 +178,13 @@ describe('MobilePageHeader shell geometry', () => {
     expect(render({ teams: TEAMS, currentTeamId: 't1' })).toContain('id="mobile-top-bar-slot"');
   });
 });
+
+describe('MobilePageHeader picker collapse class', () => {
+  it('is a static literal (Tailwind cannot scan interpolated classes) matching the action slot id', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { MOBILE_TOP_BAR_ACTION_ID } = await import('./MobileTopBar');
+    const src = readFileSync(new URL('./MobilePageHeader.tsx', import.meta.url), 'utf8');
+    expect(src).toContain(`[#${MOBILE_TOP_BAR_ACTION_ID}:not(:empty)+&]:max-[359px]:hidden`);
+    expect(src).not.toContain('[#${');
+  });
+});
