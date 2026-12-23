@@ -58,7 +58,7 @@ export async function renderHealthPage(
   const statusTop = (
     <>
       {status.banner && <ServiceStatusBanner status={status.banner} />}
-      {page === 'overview' && <ServiceStatusList statuses={status.statuses} />}
+      {page === 'overview' && <ServiceStatusList statuses={status.statuses} bare />}
       {typeof top === 'function' ? top({ pausedWorkspaces }) : top}
       {/* The timeline re-renders when a run starts, ends or settles, not only on reload. */}
       {page === 'runners' && !sample && <HomeAutoRefresh workspaceIds={laneWorkspaceIds} />}

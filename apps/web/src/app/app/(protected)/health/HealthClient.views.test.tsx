@@ -309,8 +309,9 @@ describe('HealthClient — pages', () => {
       credentialHealth: [],
       failureGroups: { ...buildFailureGroups({ failures: one, traces: [] }), truncated: false },
     });
-    // One failure group plus "no runners connected".
-    expect(html).toContain('No runners connected · 1 failure cause.');
+    // The list says it; no headline restating it above the rows.
+    expect(html).not.toContain('health-overview-headline');
+    expect(html).toContain('1 failure cause this week');
   });
 });
 
