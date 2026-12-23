@@ -7,6 +7,7 @@
  * Every case uses a temp home and a temp cwd; nothing touches the real
  * ~/.buildd, ~/.claude or a repo.
  */
+import { spawnSync } from 'child_process';
 import { afterAll, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
@@ -184,6 +185,15 @@ describe('buildd init', () => {
     repo(c);
     await runInit(c, 'ws-1');
     expect(JSON.parse(readFileSync(join(c.home, '.claude', 'settings.json'), 'utf-8'))).toEqual({ enableAllProjectMcpServers: true });
+  });
+
+  test('.mcp.json already tracked by git: refuses to put the key in it', async () => {
+    const c = ctx({ config: signedIn });
+    spawnSync('git', ['init', '-q'], { cwd: c.cwd });
+    writeFileSync(join(c.cwd, '.mcp.json'), '{}');
+    spawnSync('git', ['add', '.mcp.json'], { cwd: c.cwd });
+    expect(await runInit(c, 'ws-1')).toBe(1);
+    expect(readFileSync(join(c.cwd, '.mcp.json'), 'utf-8')).toBe('{}');
   });
 
   test('outside a git repo: refuses', async () => {

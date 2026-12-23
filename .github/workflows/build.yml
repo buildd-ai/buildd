@@ -200,6 +200,9 @@ jobs:
       - name: Check migrations commute
         run: bun run migrations:commute
 
+      - name: Lint MCP configs for committed keys
+        run: bun run scripts/check-mcp-secrets.ts
+
       - name: Lint hardcoded model IDs
         # The self-test runs first: it plants a known violation outside the
         # allowlist and requires the scan to catch it, so a pattern or allowlist
