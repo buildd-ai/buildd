@@ -579,14 +579,14 @@ export function HealthClient({
 
       {top}
 
-      {overview && <OverviewHeadline tone={overview.headline.tone} text={overview.headline.text} />}
+      {overview && !hasProblems && <OverviewHeadline tone={overview.headline.tone} text={overview.headline.text} />}
 
       {/* 1. Problems now. On Overview the headline already says "All good", so an
           empty Problems section would only repeat it. */}
       {show('problems') && !(overview && !hasProblems) && (
       <section data-testid="health-section-problems" className="mb-6">
         <div className="flex items-baseline justify-between gap-3 mb-3">
-          <h2 className="section-label">Problems</h2>
+          {page === 'overview' ? <h2 className="sr-only">Problems</h2> : <h2 className="section-label">Problems</h2>}
           {page !== 'overview' && failureGroups.total > 0 && (
             <span data-testid="problems-denominator" className="text-[11px] text-text-muted">
               {sectionDenominator(
