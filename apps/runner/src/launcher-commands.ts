@@ -10,6 +10,7 @@
  * Run: bun launcher-commands.ts status | logout | init <workspace-id>
  */
 
+import { spawnSync } from 'child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { homedir } from 'os';
 import { join } from 'path';
@@ -98,6 +99,13 @@ export async function runInit(ctx: LauncherContext, workspaceId: string | undefi
     return 1;
   }
   const server = String(config?.builddServer || DEFAULT_SERVER);
+
+  // .gitignore does nothing for a file git already tracks: the key would be committed with it.
+  if (spawnSync('git', ['ls-files', '--error-unmatch', '.mcp.json'], { cwd: ctx.cwd, stdio: 'ignore' }).status === 0) {
+    ctx.error('Error: .mcp.json is tracked by git, so your key would be committed.');
+    ctx.error("Run 'git rm --cached .mcp.json', commit, then run 'buildd init' again.");
+    return 1;
+  }
 
   const mcp = {
     mcpServers: {
