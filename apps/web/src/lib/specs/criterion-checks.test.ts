@@ -29,11 +29,14 @@ let faults: any[] = [];
 mock.module('./checker-fault', () => ({ reportCheckerFault: async (f: unknown) => { faults.push(f); return { signature: 's', taskId: null, appended: false }; } }));
 
 const { dispatchCriterionChecks, handleCriterionCheckOutcome, registerMissionVerdictRecorder, settleFinishedCheckRuns, shouldFileMissionRun } = await import('./criterion-checks');
-registerMissionVerdictRecorder(async (...args: unknown[]) => { missionWrites.push(args); return serverOk ? { ok: true } : { ok: false, error: 'stale integrated target' }; });
+const stubRecorder = async (...args: unknown[]) => { missionWrites.push(args); return serverOk ? { ok: true as const } : { ok: false as const, error: 'stale integrated target' }; };
+registerMissionVerdictRecorder(stubRecorder);
 const batchCtx = (b: any) => JSON.parse((b[1].queryChunks as unknown[]).find((c): c is string => typeof c === 'string' && c.includes('"checks"'))!);
 const subject = () => ({ workspaceId: 'ws', missionId: 'mission', creationSource: 'orchestrator', context: { finalVerification: { missionId: 'mission', specRevisionId: 'revision' } } });
 const run = () => ({ id: ID, workspaceId: 'ws', status: 'completed', creationSource: 'orchestrator', context: { specCriterionCheck: { subjectTaskId: SUBJECT, specRevisionId: 'revision', criterionId: 'AC-1', headSha: SHA, command: COMMAND } }, loopConfig: { exitCondition: { type: 'command', command: checkCommandAt(COMMAND, SHA) } } });
 beforeEach(() => {
+  // dispatch-authority (imported lazily by dispatch) pulls in mission-subscribers, which registers the real recorder.
+  registerMissionVerdictRecorder(stubRecorder);
   reads = []; missionWrites = []; taskWrites = []; batches = []; faults = []; serverOk = true;
   metadata = { verified_by: { 'AC-1': ['apps/web/src/lib/acceptance.test.ts'] } };
   selected = { type: 'living_spec', specId: 'spec', specRevisionId: 'revision', contentHash: 'hash', revision: 1 };
