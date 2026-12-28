@@ -1,10 +1,29 @@
 # Claude Agent SDK Ecosystem Research
 
-**Last updated**: 2026-12-21
-**Previous scan**: 2026-12-14
-**Current SDK version in Buildd**: `^0.3.351` (apps/runner, bun.lock resolves 0.3.351; npm `latest` 0.3.353, `next` 0.3.354, 2 behind). Not declared in packages/core.
+**Last updated**: 2026-12-28
+**Previous scan**: 2026-12-21
+**Current SDK version in Buildd**: `^0.3.358` (apps/runner; npm `latest` 0.3.358 Dec 24). No lag. Not declared in packages/core.
 
 > **Note**: For SDK feature details and integration status, see [sdk-reference/](sdk-reference/).
+
+---
+
+## Dec 28 scan (Dec 22 – Dec 28)
+
+TypeScript SDK 0.3.355–0.3.358 (Dec 22–24; 0.3.358 is npm latest). 0.3.355–358 are parity-only. Buildd pin already `^0.3.358` (Renovate bump, #6329): no lag, so last week's "bump" recommendation is done. Also landed on dev: `@openai/codex-sdk ^0.180.0`, `@opentelemetry/instrumentation ^0.303.0`, bun 1.5.0 Docker tag. Community repos not re-scanned (holiday week, low signal).
+
+0.3.354 changelog (published last week, now readable):
+- `stoppedByMessage` on Grep/Glob output; `timedOut` true for interrupted search.
+- Fixed `query()` ending before a just-woken background subagent reported (lost answers).
+- Fixed string-prompt `query()` killing background subagents/workflows after 10 min while a scheduled wakeup pends (queries with `hooks` or SDK MCP servers keep that limit; the runner uses hooks, so it still applies).
+- Fixed `outputFormat` returning no `structured_output` when `agent` has a `tools` list.
+- Reverted 0.3.353's SubagentStop-blocks-structured-output; use a `PreToolUse` hook on `StructuredOutput`.
+- `persistSession: false` now deletes a background task's `output_file` on normal exit: read it before the session ends.
+- Google Cloud Agent Platform `fastMode` sessions now default to Opus 5.6 fast.
+
+### Recommendations
+1. Check whether the runner relies on a background task `output_file` after the session ends while `persistSession: false` (0.3.354). Low.
+2. Still open: `SDKAPIRetryMessage.usage_limit` for oauth plan-wall handling; options-copy audit (0.3.349); `acceptEdits`/`mv` headless check.
 
 ---
 
