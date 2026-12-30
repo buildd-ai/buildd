@@ -71,4 +71,16 @@ describe('Pipeline', () => {
     const linked = renderToStaticMarkup(<Pipeline deliveries={MANY} hrefFor={s => `#stage-${s}`} />);
     expect(linked).toContain('href="#stage-verify"');
   });
+  it('inline layout: queued omitted, zero stages dimmed, data-count present', () => {
+    const html = renderToStaticMarkup(<Pipeline deliveries={MANY.filter(x => x.state !== 'deliver')} layout="inline" />);
+    expect(html).toContain('data-layout="inline"');
+    expect(html).not.toContain('data-stage="queued"');
+    expect(html).not.toContain('data-dots=');
+    const cell = (stage: string) => html.split(`data-stage="${stage}"`)[1].split('data-stage=')[0];
+    expect(cell('build')).toContain('data-count="3"');
+    expect(cell('verify')).toContain('data-count="6"');
+    expect(cell('deliver')).toContain('data-count="0"');
+    expect(cell('deliver').split('>')[0]).toContain('opacity-60');
+    expect(cell('build').split('>')[0]).not.toContain('opacity-60');
+  });
 });
