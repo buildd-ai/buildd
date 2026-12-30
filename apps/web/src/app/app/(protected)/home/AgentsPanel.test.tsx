@@ -68,6 +68,14 @@ describe('AgentsPanel', () => {
       expect(html).not.toContain('--q-tint');
     });
 
+    test('no runner online drops the chart, caption and idle line', () => {
+      const offline = renderToStaticMarkup(<AgentsPanel model={{ busy: 0, total: 0, squares: [], lines: [] }} occupancy={busyDay} idle={stretch} />);
+      expect(offline).toContain('No runner online');
+      expect(offline).not.toContain('<svg');
+      expect(offline).not.toContain('Past 24h');
+      expect(offline).not.toContain('idle 2h');
+    });
+
     test('idle now but busy earlier keeps the chart, and the count alone says nothing is running', () => {
       const html = renderToStaticMarkup(<AgentsPanel model={idleModel} occupancy={busyDay} idle={stretch} />);
       expect(html).toContain('<svg');
