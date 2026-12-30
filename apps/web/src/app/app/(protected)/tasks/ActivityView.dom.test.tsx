@@ -23,11 +23,11 @@ it('queued work is the last group, folded, and opens in place with every queued 
   try {
     act(() => root.render(<ActivityView mode="now" now={now} history={[]} nowMs={nowMs} hrefs={hrefs} />));
     // The Pipeline counts every queued delivery, folded behind "+N more" in the projection or not.
-    expect(container.querySelector('[data-testid="pipeline"] [data-stage="queued"] [data-count]')?.getAttribute('data-count')).toBe('5');
+    expect(container.querySelector('[data-testid="pipeline"] [data-stage="queued"]')).toBeNull();
     const group = container.querySelector('[data-testid="activity-stage"][data-stage="queued"]')!;
     const rowLinks = () => [...group.querySelectorAll('[data-testid="activity-now-row"] a')].map(a => a.getAttribute('href'));
     const toggle = group.querySelector('button')!;
-    expect(toggle.textContent).toContain('Queued deliveries');
+    expect(toggle.textContent).toContain('Queued deliveries · 5');
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(rowLinks()).toHaveLength(0);
     act(() => toggle.click());

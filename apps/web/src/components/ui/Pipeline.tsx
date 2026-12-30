@@ -65,7 +65,7 @@ export interface PipelineProps {
   /** The deliveries the rows below are drawn from: the same array, not a copy with its own counts. */
   deliveries: readonly PipelineDelivery[];
   /** `stack` (phone, above the rows) or `row` (desktop, across the top). Default `stack`. */
-  layout?: 'stack' | 'row';
+  layout?: 'stack' | 'row' | 'inline';
   /** Where each stage's cell goes (its group on the page). Absent: the cell is not a link. */
   hrefFor?: (stage: PipelineStage) => string | undefined;
   className?: string;
@@ -86,6 +86,26 @@ function cellName(stage: PipelineStage, n: number) {
  */
 export default function Pipeline({ deliveries, layout = 'stack', hrefFor, className = '', 'data-testid': testId = 'pipeline' }: PipelineProps) {
   const groups = groupByStage(deliveries);
+  if (layout === 'inline') {
+    // Phone: one caption-height line, "Build 1 · Verify 0 · Deliver 0". Queued is
+    // not here (its count lives on the Queued deliveries fold); zeros are dimmed.
+    return (
+      <section aria-label="Pipeline" data-testid={testId} data-layout="inline" className={`flex flex-wrap items-center gap-x-2 text-[12px] text-text-primary ${className}`}>
+        {PIPELINE_STAGES.filter(s => s !== 'queued').map((stage, i) => {
+          const n = groups[stage].length;
+          const href = hrefFor?.(stage);
+          const common = { 'data-stage': stage, 'aria-label': cellName(stage, n), className: `no-underline ${n === 0 ? 'text-text-muted opacity-60' : ''}` };
+          const body = <>{STAGE_LABEL[stage]} <span data-count={n} className="font-mono font-semibold">{n}</span></>;
+          return (
+            <span key={stage} className="inline-flex gap-x-2">
+              {i > 0 && <span aria-hidden="true" className="text-text-muted">·</span>}
+              {href ? <Link href={href} {...common}>{body}</Link> : <span {...common}>{body}</span>}
+            </span>
+          );
+        })}
+      </section>
+    );
+  }
   const row = layout === 'row';
   const dotSize = row ? 'h-[9px] w-[9px]' : 'h-2 w-2';
   return (

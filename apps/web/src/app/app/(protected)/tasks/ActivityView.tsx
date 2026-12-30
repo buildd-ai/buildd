@@ -294,7 +294,7 @@ function NowView({ now, nowMs, sessions, lastMerged }: { now: ActivityNow; nowMs
     <>
       <div data-testid="activity-now-phone" className="mt-4 flex flex-col md:hidden">
         <YouStrip waiting={waiting} scope="this team" />
-        <Pipeline deliveries={deliveries} hrefFor={s => `#now-${s}`} className="mt-5" />
+        <Pipeline deliveries={deliveries} layout="inline" hrefFor={s => `#now-${s}`} className="mt-4" />
         {NOW_STAGE_ORDER.filter(s => s !== 'queued' && byStage[s].length > 0).map(s => (
           <section key={s} id={`now-${s}`} data-testid="activity-stage" data-stage={s} aria-label={NOW_STAGE_LABEL[s]} className="mt-6">
             <StageHeading stage={s} n={byStage[s].length} />
@@ -391,7 +391,7 @@ function QueuedGroup({ deliveries, nowMs }: { deliveries: readonly NowDelivery[]
   const [open, setOpen] = useExpanded('stage:queued');
   return (
     <section id="now-queued" data-testid="activity-stage" data-stage="queued" aria-label={NOW_STAGE_LABEL.queued} data-focus-key="stage:queued">
-      <Disclosure summary={<span className="text-meta text-text-muted">Queued deliveries</span>} open={open} onOpenChange={setOpen}>
+      <Disclosure summary={<span className="text-meta text-text-muted">Queued deliveries · {deliveries.length}</span>} open={open} onOpenChange={setOpen}>
         <div className="md:max-w-[640px]">
           {deliveries.map(d => <NowRowView key={d.id} delivery={d} nowMs={nowMs} />)}
         </div>
