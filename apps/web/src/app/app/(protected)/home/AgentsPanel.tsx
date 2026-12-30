@@ -24,6 +24,9 @@ function Square({ kind, size = 'h-3 w-3', testId = 'agent-square' }: { kind: Age
 export function AgentsPanel({ model, occupancy, idle = [], idPrefix = 'home' }: { model: AgentsModel; occupancy?: OccupancySeries | null; idle?: readonly IdleStretch[]; idPrefix?: string }) {
   const longest = [...idle].sort((a, b) => (b.to - b.from) - (a.to - a.from))[0];
   const waiting = model.squares.filter(s => s === 'waiting').length;
+  // No runner online: one compact line (state + Runners link). A flat or stale
+  // chart and its caption weigh more than the zero state they would describe.
+  const offline = model.total === 0 && model.lines.length === 0;
   const quiet = model.busy === 0 && occupancy?.summary.runner.peak === 0;
   return (
     <section data-testid="home-agents" aria-labelledby={`${idPrefix}-agents-h`} style={{ gridArea: 'agents' }} className="min-w-0">
@@ -43,7 +46,7 @@ export function AgentsPanel({ model, occupancy, idle = [], idPrefix = 'home' }: 
           </span>
         )}
       </div>
-      {quiet ? (
+      {offline ? null : quiet ? (
         // Nothing ran all day: one quiet row, no flat plot. A stretch where work
         // waited is still worth saying; there is no chart for a swatch to key.
         <p data-testid="agents-quiet" className="mt-2 flex flex-wrap gap-x-1.5 font-mono text-[11px] text-text-muted">
