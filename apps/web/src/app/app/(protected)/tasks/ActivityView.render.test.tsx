@@ -75,7 +75,10 @@ describe('ActivityView: Now', () => {
     for (const stage of ['build', 'verify', 'deliver']) {
       const cell = pipeline.slice(pipeline.indexOf(`data-stage="${stage}"`));
       const n = Number(/data-count="(\d+)"/.exec(cell)?.[1]);
-      const dots = cell.slice(cell.indexOf(`data-dots="${stage}"`));
+      // Phone strip is inline (no dots); the desktop pipeline-row carries the dots.
+      const row = between(desktop, 'pipeline-row', 'activity-column');
+      const rowCell = row.slice(row.indexOf(`data-stage="${stage}"`));
+      const dots = rowCell.slice(rowCell.indexOf(`data-dots="${stage}"`));
       expect(count(dots.slice(0, dots.indexOf('</span></')), 'data-dot=')).toBe(n);
       const group = between(phone, 'activity-stage').split('data-testid="activity-stage"').find(s => s.startsWith(` data-stage="${stage}"`)) ?? '';
       expect(count(group, 'data-testid="activity-now-row"')).toBe(n);
