@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Activity: the stage strip is compact on phone (#6338)
+- Home: the Agents panel collapses to one line when no runner is online (#6339)
 - Mobile: team name stays readable in the phone top bar at 320px (#6327)
 - Health: overview leads with one status line and drops the restating headline and captions (#6326)
 - Mobile: team switcher truncates instead of touching the + New button at 320px (#6312)
